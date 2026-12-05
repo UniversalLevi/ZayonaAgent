@@ -33,10 +33,41 @@ def test_env_override(tmp_path, monkeypatch):
     assert make_settings(tmp_path).port == 9000
 
 
-async def test_missing_ollama_gives_clear_error():
-    status = await check_ollama("http://127.0.0.1:1", 1.0)  # nothing listens on port 1
+async def test_unreachable_ollama_reports_unavailable():
+    # Real network: Windows may report refused OR timed out for a dead port, so assert the contract only.
+    status = await check_ollama("http://127.0.0.1:1", 1.0)
     assert not status.available
-    assert "Cannot connect" in status.error
+    assert "Ollama" in status.error
+
+
+async def test_connect_error_message_is_clear(monkeypatch):
+    def handler(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    transport = httpx.MockTransport(handler)
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        "zayona.ollama_health.httpx.AsyncClient",
+        lambda **kw: real(transport=transport, **kw),
+    )
+    status = await check_ollama("http://test", 1.0)
+    assert not status.available
+    assert "Cannot connect" in status.error and "ollama serve" in status.error
+
+
+async def test_timeout_message_is_clear(monkeypatch):
+    def handler(request):
+        raise httpx.ConnectTimeout("slow", request=request)
+
+    transport = httpx.MockTransport(handler)
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        "zayona.ollama_health.httpx.AsyncClient",
+        lambda **kw: real(transport=transport, **kw),
+    )
+    status = await check_ollama("http://test", 1.0)
+    assert not status.available
+    assert "did not respond" in status.error and "ollama serve" in status.error
 
 
 async def test_ollama_ok_and_bad_json(monkeypatch):

@@ -24,7 +24,7 @@ async def check_ollama(base_url: str, timeout_s: float) -> OllamaStatus:
     except httpx.ConnectError:
         msg = f"Cannot connect to Ollama at {base_url}. Start the Ollama app or run 'ollama serve'."
     except httpx.TimeoutException:
-        msg = f"Ollama at {base_url} did not respond within {timeout_s}s."
+        msg = f"Ollama at {base_url} did not respond within {timeout_s}s. Is it running? Start the Ollama app or run 'ollama serve'."
     except httpx.HTTPStatusError as e:
         msg = f"Ollama returned HTTP {e.response.status_code}."
     except ValueError:
