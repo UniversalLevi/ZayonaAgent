@@ -1,0 +1,49 @@
+"""Centralized, validated configuration. Override with ZAYONA_* env vars or a .env file."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="ZAYONA_", env_file=".env", extra="ignore")
+
+    host: str = "127.0.0.1"
+    port: int = Field(default=8765, ge=1024, le=65535)
+
+    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_timeout_s: float = Field(default=3.0, gt=0, le=60)
+
+    default_model: str = "qwen3.5:4b"
+    num_ctx: int = Field(default=4096, ge=512, le=32768)
+
+    data_dir: Path = Path("data")
+    log_level: str = "INFO"
+
+    @field_validator("host")
+    @classmethod
+    def host_must_be_local(cls, v: str) -> str:
+        if v not in LOCAL_HOSTS:
+            raise ValueError(f"host must be one of {sorted(LOCAL_HOSTS)}; got {v!r}")
+        return v
+
+    @field_validator("log_level")
+    @classmethod
+    def valid_level(cls, v: str) -> str:
+        v = v.upper()
+        if v not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
+            raise ValueError("log_level must be DEBUG, INFO, WARNING or ERROR")
+        return v
+
+    @property
+    def log_dir(self) -> Path:
+        return self.data_dir / "logs"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

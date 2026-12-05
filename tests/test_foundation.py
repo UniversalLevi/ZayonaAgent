@@ -1,0 +1,73 @@
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from zayona.app import create_app
+from zayona.config import Settings
+from zayona.ollama_health import check_ollama
+
+
+def make_settings(tmp_path, **kw) -> Settings:
+    return Settings(data_dir=tmp_path, _env_file=None, **kw)
+
+
+def test_host_must_be_local(tmp_path):
+    with pytest.raises(ValidationError):
+        make_settings(tmp_path, host="0.0.0.0")
+
+
+def test_default_host_is_loopback(tmp_path):
+    assert make_settings(tmp_path).host == "127.0.0.1"
+
+
+def test_invalid_port_and_log_level(tmp_path):
+    with pytest.raises(ValidationError):
+        make_settings(tmp_path, port=80)
+    with pytest.raises(ValidationError):
+        make_settings(tmp_path, log_level="LOUD")
+
+
+def test_env_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("ZAYONA_PORT", "9000")
+    assert make_settings(tmp_path).port == 9000
+
+
+async def test_missing_ollama_gives_clear_error():
+    status = await check_ollama("http://127.0.0.1:1", 1.0)  # nothing listens on port 1
+    assert not status.available
+    assert "Cannot connect" in status.error
+
+
+async def test_ollama_ok_and_bad_json(monkeypatch):
+    def handler(request):
+        return httpx.Response(200, json={"models": [{"name": "qwen3.5:4b"}]})
+
+    transport = httpx.MockTransport(handler)
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        "zayona.ollama_health.httpx.AsyncClient",
+        lambda **kw: real(transport=transport, **kw),
+    )
+    status = await check_ollama("http://test", 1.0)
+    assert status.available and status.models == ["qwen3.5:4b"]
+
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, content=b"not json"))
+    status = await check_ollama("http://test", 1.0)
+    assert not status.available and "JSON" in status.error
+
+
+def test_health_endpoint_degraded_when_ollama_down(tmp_path):
+    settings = make_settings(tmp_path, ollama_url="http://127.0.0.1:1", ollama_timeout_s=1)
+    with TestClient(create_app(settings)) as client:
+        body = client.get("/health").json()
+    assert body["status"] == "degraded"
+    assert body["ollama"]["available"] is False
+    assert body["ollama"]["error"]
+
+
+def test_log_file_created(tmp_path):
+    settings = make_settings(tmp_path, ollama_url="http://127.0.0.1:1", ollama_timeout_s=1)
+    with TestClient(create_app(settings)):
+        pass
+    assert (tmp_path / "logs" / "zayona.log").exists()
