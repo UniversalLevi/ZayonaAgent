@@ -27,3 +27,13 @@ A backup is written to data\backups\ before any pending migration on an existing
 A corrupt database is never modified; the backend refuses to start and says so in the log.
 Endpoints: POST/GET /conversations, GET/PATCH/DELETE /conversations/{id},
 POST/GET /conversations/{id}/messages. Interactive docs: http://127.0.0.1:8765/docs
+
+## Phase 3: chat engine
+POST /conversations/{id}/chat  -> Server-Sent Events: start, token..., done | error.
+Body: {"content": "...", "model"?, "think"?, "temperature"?, "max_tokens"?}
+POST /conversations/{id}/cancel, GET /models, POST /models/unload.
+One generation at a time (409 if busy). A cancelled, timed-out or interrupted reply keeps the text
+generated so far. Thinking mode is OFF by default (ZAYONA_THINK=true to enable) and is never stored.
+Settings (ZAYONA_ prefix): MAX_TOKENS, TEMPERATURE, THINK, KEEP_ALIVE, GENERATION_TIMEOUT_S,
+GENERATION_IDLE_TIMEOUT_S, SYSTEM_PROMPT, NUM_CTX. OLLAMA_URL must be this machine; cloud URLs are refused.
+Context is trimmed oldest-first using a conservative character-based token estimate (no tokenizer offline).

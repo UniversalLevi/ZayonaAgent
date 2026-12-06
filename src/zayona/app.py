@@ -12,18 +12,24 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from . import __version__
+from .api_chat import router as chat_router
 from .api_conversations import router as conversations_router
+from .chat import BusyError, ChatService
+from .context import ContextTooLargeError
 from .config import Settings, get_settings
 from .db import init_database
 from .logging_setup import setup_logging
 from .ollama_health import check_ollama
+from .ollama_provider import OllamaProvider
+from .provider import ModelNotFoundError, ModelProvider, ProviderError, ProviderTimeout, ProviderUnavailable
 from .repository import NotFoundError
 
 log = logging.getLogger("zayona.app")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, provider: ModelProvider | None = None) -> FastAPI:
     settings = settings or get_settings()
+    provider = provider or OllamaProvider(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -32,6 +38,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.info("Zayona %s starting on %s:%s", __version__, settings.host, settings.port)
         app.state.engine = init_database(settings)  # raises, leaving the file untouched, if corrupt
         app.state.session_factory = sessionmaker(app.state.engine, expire_on_commit=False)
+        app.state.settings = settings
+        app.state.provider = provider
+        app.state.chat = ChatService(settings, provider, app.state.session_factory)
         # Shutdown token: readable only via the local filesystem, so a web page cannot stop the server.
         app.state.token = secrets.token_urlsafe(32)
         token_file = settings.data_dir / "zayona.token"
@@ -43,15 +52,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             log.warning("Ollama unavailable at startup: %s", status.error)
         yield
         token_file.unlink(missing_ok=True)
+        await app.state.chat.shutdown()
+        await provider.aclose()
         app.state.engine.dispose()
         log.info("Zayona shutting down")
 
     app = FastAPI(title="Zayona Agent", version=__version__, lifespan=lifespan)
     app.include_router(conversations_router)
+    app.include_router(chat_router)
 
     @app.exception_handler(NotFoundError)
     async def not_found_handler(_request: Request, exc: NotFoundError):
         return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    def _err(status: int):
+        async def handler(_request: Request, exc: Exception):
+            return JSONResponse(status_code=status, content={"detail": str(exc)})
+
+        return handler
+
+    app.add_exception_handler(BusyError, _err(409))
+    app.add_exception_handler(ContextTooLargeError, _err(413))
+    app.add_exception_handler(ModelNotFoundError, _err(404))
+    app.add_exception_handler(ProviderUnavailable, _err(503))
+    app.add_exception_handler(ProviderTimeout, _err(504))
+    app.add_exception_handler(ProviderError, _err(502))
 
     @app.exception_handler(SQLAlchemyError)
     async def database_error_handler(_request: Request, exc: SQLAlchemyError):

@@ -1,7 +1,9 @@
 """Centralized, validated configuration. Override with ZAYONA_* env vars or a .env file."""
 
 from functools import lru_cache
+import re
 from pathlib import Path
+from urllib.parse import urlparse
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,11 +26,38 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     log_level: str = "INFO"
 
+    # Generation
+    generation_timeout_s: float = Field(default=300, gt=0, le=3600)
+    generation_idle_timeout_s: float = Field(default=120, gt=0, le=600)
+    max_tokens: int = Field(default=1024, ge=16, le=8192)
+    temperature: float = Field(default=0.7, ge=0, le=2)
+    think: bool = False
+    keep_alive: str = "5m"
+    system_prompt: str = "You are Zayona, a helpful local AI assistant. Be concise and accurate."
+
     @field_validator("host")
     @classmethod
     def host_must_be_local(cls, v: str) -> str:
         if v not in LOCAL_HOSTS:
             raise ValueError(f"host must be one of {sorted(LOCAL_HOSTS)}; got {v!r}")
+        return v
+
+    @field_validator("ollama_url")
+    @classmethod
+    def ollama_must_be_local(cls, v: str) -> str:
+        parsed = urlparse(v)
+        if parsed.scheme not in {"http", "https"} or parsed.hostname not in LOCAL_HOSTS:
+            raise ValueError(
+                "ollama_url must point at this machine (127.0.0.1/localhost); "
+                "remote or cloud inference is not allowed"
+            )
+        return v.rstrip("/")
+
+    @field_validator("keep_alive")
+    @classmethod
+    def valid_keep_alive(cls, v: str) -> str:
+        if not re.fullmatch(r"-1|0|\d+[smh]", v):
+            raise ValueError("keep_alive must look like 5m, 30s, 1h, 0 (unload now) or -1 (forever)")
         return v
 
     @field_validator("log_level")

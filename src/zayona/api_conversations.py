@@ -10,7 +10,7 @@ from .schemas import (
     ConversationCreate,
     ConversationDetail,
     ConversationOut,
-    ConversationRename,
+    ConversationUpdate,
     MessageCreate,
     MessageOut,
 )
@@ -61,10 +61,14 @@ def get_conversation(conversation_id: str, repo: ConversationRepo = Depends(get_
 
 
 @router.patch("/{conversation_id}", response_model=ConversationOut)
-def rename_conversation(
-    conversation_id: str, body: ConversationRename, repo: ConversationRepo = Depends(get_repo)
+def update_conversation(
+    conversation_id: str, body: ConversationUpdate, repo: ConversationRepo = Depends(get_repo)
 ):
-    conv = repo.rename(conversation_id, body.title)
+    conv = repo.get(conversation_id)
+    if body.title is not None:
+        conv = repo.rename(conversation_id, body.title)
+    if body.model is not None:
+        conv = repo.set_model(conversation_id, body.model)
     return _out(conv, repo.message_count(conversation_id))
 
 

@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
@@ -13,8 +13,15 @@ class ConversationCreate(BaseModel):
     model: Annotated[str, StringConstraints(max_length=100)] | None = None
 
 
-class ConversationRename(BaseModel):
-    title: Title
+class ConversationUpdate(BaseModel):
+    title: Title | None = None
+    model: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
+
+    @model_validator(mode="after")
+    def at_least_one(self):
+        if self.title is None and self.model is None:
+            raise ValueError("provide title and/or model")
+        return self
 
 
 class MessageCreate(BaseModel):

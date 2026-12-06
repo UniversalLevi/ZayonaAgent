@@ -56,7 +56,7 @@ def check_integrity(engine: Engine, db_path: Path) -> None:
             raise DatabaseCorruptError(
                 f"Database file {db_path} is not a valid SQLite database. It was left untouched. "
                 f"Restore a copy from the backups folder or move the file aside."
-            ) from e
+            ) from None  # the SQLAlchemy chain adds pages of noise and no information
         raise  # e.g. "database is locked" is not corruption
     if result != ["ok"]:
         raise DatabaseCorruptError(
@@ -106,6 +106,10 @@ def init_database(settings: Settings) -> Engine:
                 backup = backup_database(db_path, settings.backup_dir)
                 log.info("Pending migration; backed up database to %s", backup)
         run_migrations(engine)
+    except DatabaseCorruptError as e:
+        log.error("%s", e)
+        engine.dispose()
+        raise
     except Exception:
         log.exception("Database initialisation failed")
         engine.dispose()

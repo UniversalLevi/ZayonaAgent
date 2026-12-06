@@ -72,6 +72,13 @@ class ConversationRepo(_Repo):
         self._commit()
         return conv
 
+    def set_model(self, conversation_id: str, model: str) -> Conversation:
+        conv = self.get(conversation_id)
+        conv.model = model
+        conv.updated_at = utcnow()
+        self._commit()
+        return conv
+
     def delete(self, conversation_id: str) -> None:
         conv = self.get(conversation_id)
         self.s.delete(conv)
