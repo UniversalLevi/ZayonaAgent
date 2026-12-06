@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     temperature: float = Field(default=0.7, ge=0, le=2)
     think: bool = False
     keep_alive: str = "5m"
+    agent_max_steps: int = Field(default=8, ge=1, le=25)
+    agent_tool_timeout_s: float = Field(default=30.0, gt=0, le=600)
+    agent_output_limit: int = Field(default=4000, ge=200, le=50000)
+    approval_timeout_s: float = Field(default=120.0, gt=0, le=3600)
+    workspace_dir: Path | None = None  # the only folder file tools may touch (default: <data_dir>/workspace)
     system_prompt: str = "You are Zayona, a helpful local AI assistant. Be concise and accurate."
 
     @field_validator("host")
@@ -80,6 +85,10 @@ class Settings(BaseSettings):
         if v not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
             raise ValueError("log_level must be DEBUG, INFO, WARNING or ERROR")
         return v
+
+    @property
+    def workspace(self) -> Path:
+        return self.workspace_dir or self.data_dir / "workspace"
 
     @property
     def log_dir(self) -> Path:

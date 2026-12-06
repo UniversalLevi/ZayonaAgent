@@ -42,13 +42,14 @@ class ChatChunk:
     thinking: str = ""
     done: bool = False
     stats: dict = field(default_factory=dict)
+    tool_calls: list[dict] = field(default_factory=list)  # [{'name': str, 'arguments': dict}]
 
 
 class ModelProvider(Protocol):
     async def list_models(self) -> list[ModelInfo]: ...
 
     def stream_chat(
-        self, model: str, messages: list[dict], options: GenerationOptions
+        self, model: str, messages: list[dict], options: GenerationOptions, tools: list[dict] | None = None
     ) -> AsyncIterator[ChatChunk]: ...
 
     async def load(self, model: str, keep_alive: str) -> None: ...

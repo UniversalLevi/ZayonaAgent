@@ -13,7 +13,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from . import __version__
+from .agent import AgentService
+from .api_agent import router as agent_router
 from .api_chat import router as chat_router
+from .tools import default_registry
 from .api_conversations import router as conversations_router
 from .chat import BusyError, ChatService
 from .context import ContextTooLargeError
@@ -62,6 +65,10 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
         app.state.settings = settings
         app.state.provider = provider
         app.state.chat = ChatService(settings, provider, app.state.session_factory)
+        app.state.registry = default_registry()
+        app.state.agent = AgentService(settings, provider, app.state.session_factory, app.state.chat, app.state.registry)
+        if (n := app.state.agent.recover_interrupted()):
+            log.warning("Marked %d interrupted agent run(s) as cancelled", n)
         # Shutdown token: readable only via the local filesystem, so a web page cannot stop the server.
         app.state.token = secrets.token_urlsafe(32)
         token_file = settings.data_dir / "zayona.token"
@@ -82,6 +89,7 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
     app.add_middleware(LocalOnlyMiddleware, ports={settings.port, 5173, 4173})
     app.include_router(conversations_router)
     app.include_router(chat_router)
+    app.include_router(agent_router)
 
     @app.exception_handler(NotFoundError)
     async def not_found_handler(_request: Request, exc: NotFoundError):
@@ -107,6 +115,11 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
             status_code=503,
             content={"detail": "Database error. The change was not saved. See data/logs/zayona.log."},
         )
+
+    @app.get("/ping")
+    async def ping():
+        """Cheap liveness check that never touches Ollama (used by the CLI to detect a running backend)."""
+        return {"ok": True}
 
     @app.get("/health")
     async def health():

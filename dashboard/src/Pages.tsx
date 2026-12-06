@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type Health, type ModelsInfo } from "./api";
+import { api, ApiError, type Health, type ModelsInfo, type ToolInfo } from "./api";
 import { formatSize, formatUptime } from "./route";
 
 function usePoll<T>(fn: () => Promise<T>, ms: number) {
@@ -66,6 +66,22 @@ export function SettingsPage() {
       <p className="mb-4 text-sm text-muted">Read-only. Change values with environment variables (ZAYONA_*) or the .env file, then restart the backend.</p>
       {error && <Err text={error} />}
       {data && <Card>{Object.entries(data).map(([k, v]) => <Row key={k} k={`ZAYONA_${k.toUpperCase()}`}><span className="break-all font-mono text-xs">{String(v)}</span></Row>)}</Card>}
+    </Page>
+  );
+}
+
+export function ToolsPage() {
+  const { data, error } = usePoll<ToolInfo[]>(api.tools, 0);
+  return (
+    <Page title="Tools">
+      <p className="mb-4 text-sm text-muted">What the agent can do when Tools is switched on in a chat. Anything other than reading asks for your approval every time. File tools only touch the workspace folder.</p>
+      {error && <Err text={error} />}
+      {data && <Card>{data.map((t) => (
+        <Row key={t.name} k={t.name}>
+          <span className="text-muted">{t.description}</span>
+          <span className={`ml-2 rounded px-1.5 py-0.5 text-xs ${t.requires_approval ? "bg-amber-400/15 text-amber-300" : "bg-emerald-400/15 text-emerald-300"}`}>{t.category}{t.requires_approval ? " · asks first" : ""}</span>
+        </Row>
+      ))}</Card>}
     </Page>
   );
 }

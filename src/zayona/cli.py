@@ -9,7 +9,7 @@ from rich.console import Console
 from rich.table import Table
 
 from . import __version__
-from .cli_chat import ChatSession, local_time
+from .cli_chat import ChatSession, local_time, print_tools
 from .cli_client import ApiClient, CliError
 from .config import Settings
 from .doctor import FAIL, OK, WARN, run_checks
@@ -159,6 +159,37 @@ def models():
 
 @app.command()
 @cli_command
+def tools():
+    """List the tools the agent can use."""
+    print_tools(console, ApiClient(load_settings()).tools())
+
+
+@app.command()
+@cli_command
+def runs(ref: str = typer.Argument(..., help="Conversation id prefix, or a run id to show its steps.")):
+    """Show agent task history for a conversation (or one run in detail)."""
+    api = ApiClient(load_settings())
+    convs = [c for c in api.conversations(limit=200) if c["id"].startswith(ref)]
+    if not convs:  # not a conversation: treat it as a run id
+        r = api.run(ref)
+        console.print(f"[bold]{r['request']}[/bold]  [dim]{r['status']}  model: {r['model']}[/dim]", highlight=False)
+        if r["error"]:
+            console.print(f"[red]{r['error']}[/red]", highlight=False)
+        for s in r["steps"]:
+            label = f"tool {s['name']} {s['arguments']}" if s["kind"] == "tool" else "model"
+            extra = f" approval={s['approval']}" if s["approval"] else ""
+            console.print(f"{s['idx']:>2}. {label} -> {s['status']}{extra} ({s['duration_ms']} ms)", highlight=False)
+            if s["output"]:
+                console.print(f"    {s['output'][:300]}", style="dim", highlight=False)
+        return
+    table = _table("Run", "Status", "Steps", "Started", "Request")
+    for r in api.runs(convs[0]["id"]):
+        table.add_row(r["id"], r["status"], str(r["step_count"]), local_time(r["started_at"]), r["request"][:50])
+    console.print(table)
+
+
+@app.command()
+@cli_command
 def unload(model: str | None = typer.Argument(None, help="Model to unload (default: the default model).")):
     """Free a model from GPU memory now."""
     res = ApiClient(load_settings()).unload(model)
@@ -173,6 +204,7 @@ def chat(
     last: bool = typer.Option(False, "--last", "-l", help="Continue the most recent conversation."),
     model: str | None = typer.Option(None, "--model", help="Model to use."),
     think: bool | None = typer.Option(None, "--think/--no-think", help="Show or hide the model's reasoning stream."),
+    agent: bool = typer.Option(False, "--agent", "-a", help="Let the model use tools (actions ask for your approval)."),
 ):
     """Chat with your local model."""
     settings = load_settings()
@@ -192,7 +224,7 @@ def chat(
 
     session = ChatSession(
         api, console, conversation_id=conversation_id, model=model, think=think,
-        confirm=lambda msg: typer.confirm(msg, default=False),
+        confirm=lambda msg: typer.confirm(msg, default=False), agent=agent,
     )
     if message is not None:
         if conversation_id:

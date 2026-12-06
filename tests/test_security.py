@@ -93,6 +93,11 @@ def test_streaming_chat_still_works_through_the_middleware(client):
     assert events[-1]["type"] == "done"
 
 
+def test_ping_is_instant_and_independent_of_ollama(client):
+    # Ollama is unreachable in this fixture; /ping must still answer (a busy Ollama once made the CLI think the backend was down).
+    assert client.get("/ping").json() == {"ok": True}
+
+
 # ---- /config ------------------------------------------------------------------------
 
 

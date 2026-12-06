@@ -54,7 +54,7 @@ class ApiClient:
 
     def is_up(self) -> bool:
         try:
-            return self._http.get("/health", timeout=3.0).status_code == 200
+            return self._http.get("/ping", timeout=3.0).status_code == 200
         except httpx.HTTPError:
             return False
 
@@ -90,15 +90,27 @@ class ApiClient:
     def cancel(self, conversation_id: str) -> dict:
         return self._request("POST", f"/conversations/{conversation_id}/cancel")
 
+    def tools(self) -> list[dict]:
+        return self._request("GET", "/tools")
+
+    def decide(self, approval_id: str, approve: bool) -> dict:
+        return self._request("POST", f"/approvals/{approval_id}", json={"approve": approve})
+
+    def runs(self, conversation_id: str) -> list[dict]:
+        return self._request("GET", f"/conversations/{conversation_id}/runs")
+
+    def run(self, run_id: str) -> dict:
+        return self._request("GET", f"/runs/{run_id}")
+
     def shutdown(self, token: str) -> None:
         self._request("POST", "/admin/shutdown", headers={"X-Zayona-Token": token})
 
-    def chat_stream(self, conversation_id: str, body: dict) -> Iterator[dict]:
+    def chat_stream(self, conversation_id: str, body: dict, agent: bool = False) -> Iterator[dict]:
         """Yield SSE events. Closing this generator drops the connection, which cancels the reply."""
         timeout = httpx.Timeout(10.0, read=150.0)
         try:
             with self._http.stream(
-                "POST", f"/conversations/{conversation_id}/chat", json=body, timeout=timeout
+                "POST", f"/conversations/{conversation_id}/{'agent' if agent else 'chat'}", json=body, timeout=timeout
             ) as resp:
                 if resp.status_code != 200:
                     resp.read()

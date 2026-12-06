@@ -53,3 +53,14 @@ The backend only answers requests whose Host header is 127.0.0.1/localhost/::1 (
 and refuses POST/PATCH/DELETE carrying an Origin header from any other site. The CLI, curl and scripts
 send no Origin and are unaffected. GET /config shows the effective settings (read-only).
 `zayona dashboard` opens the built dashboard (served by the backend at http://127.0.0.1:8765/).
+
+## Agent mode (Phase 6)
+
+Turn on **Tools** in the dashboard, or run `zayona chat --agent` (`/agent on|off` inside a chat), and the model can use tools:
+`calculate`, `get_current_time`, `list_files`, `read_file`, `write_file`. See them with `zayona tools`.
+
+- File tools only touch the workspace folder (`data/workspace`, or `ZAYONA_WORKSPACE_DIR`). Paths outside it are refused.
+- Reading is automatic. Anything that changes something (`write_file`) asks for your approval every time; no answer within 2 minutes counts as "deny".
+- Overwritten files are kept in `workspace/.zayona-backups/`.
+- Every task is recorded: `zayona runs <conversation id>` lists them, `zayona runs <run id>` shows each step. The dashboard has a History button.
+- Limits (env vars): `ZAYONA_AGENT_MAX_STEPS` (8), `ZAYONA_AGENT_TOOL_TIMEOUT_S` (30), `ZAYONA_AGENT_OUTPUT_LIMIT` (4000), `ZAYONA_APPROVAL_TIMEOUT_S` (120).

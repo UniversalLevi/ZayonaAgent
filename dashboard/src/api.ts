@@ -10,8 +10,17 @@ export type ChatEvent =
   | { type: "start"; dropped_messages?: number }
   | { type: "token"; content: string }
   | { type: "thinking"; content: string }
-  | { type: "done"; stopped?: string | null; stats?: { tokens?: number; tokens_per_s?: number; duration_s?: number } }
+  | { type: "tool_call"; call_id: string; name: string; arguments: Record<string, unknown>; needs_approval: boolean; category: string | null }
+  | { type: "approval_required"; approval_id: string; call_id: string; name: string; arguments: Record<string, unknown>; category: string; summary: string; timeout_s: number }
+  | { type: "approval_result"; call_id: string; approved: boolean; outcome: string }
+  | { type: "tool_result"; call_id: string; name: string; ok: boolean; status: string; output: string; duration_s: number }
+  | { type: "done"; status?: string; run_id?: string; stopped?: string | null; stats?: { tokens?: number; tokens_per_s?: number; duration_s?: number } }
   | { type: "error"; message: string; partial_saved?: boolean };
+
+export interface ToolInfo { name: string; description: string; category: string; requires_approval: boolean }
+export interface RunSummary { id: string; request: string; status: string; error: string | null; model: string; started_at: string; step_count: number }
+export interface RunStep { idx: number; kind: string; name: string | null; arguments: Record<string, unknown> | null; output: string | null; status: string; approval: string | null; duration_ms: number }
+export interface RunDetail extends RunSummary { steps: RunStep[] }
 
 export class ApiError extends Error {}
 
@@ -52,6 +61,10 @@ export const api = {
     request<Conversation>("POST", "/conversations", { ...(title ? { title } : {}), ...(model ? { model } : {}) }),
   update: (id: string, patch: { title?: string; model?: string }) => request<Conversation>("PATCH", `/conversations/${id}`, patch),
   remove: (id: string) => request<void>("DELETE", `/conversations/${id}`),
+  tools: () => request<ToolInfo[]>("GET", "/tools"),
+  decide: (approvalId: string, approve: boolean) => request<unknown>("POST", `/approvals/${approvalId}`, { approve }),
+  runs: (id: string) => request<RunSummary[]>("GET", `/conversations/${id}/runs`),
+  run: (runId: string) => request<RunDetail>("GET", `/runs/${runId}`),
   cancel: (id: string) => request<unknown>("POST", `/conversations/${id}/cancel`),
 };
 
@@ -71,11 +84,11 @@ export function parseSSE(buffer: string): { events: ChatEvent[]; rest: string } 
 
 export async function streamChat(
   id: string, body: { content: string; model?: string | null; think?: boolean | null },
-  onEvent: (e: ChatEvent) => void, signal: AbortSignal,
+  onEvent: (e: ChatEvent) => void, signal: AbortSignal, agent = false,
 ): Promise<void> {
   let resp: Response;
   try {
-    resp = await fetch(`/conversations/${id}/chat`, {
+    resp = await fetch(`/conversations/${id}/${agent ? "agent" : "chat"}`, {
       method: "POST", signal, headers: { "Content-Type": "application/json" },
       body: JSON.stringify(Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))),
     });

@@ -92,7 +92,7 @@ class OllamaProvider:
             raise _map_error(e, self._base) from e
 
     async def stream_chat(
-        self, model: str, messages: list[dict], options: GenerationOptions
+        self, model: str, messages: list[dict], options: GenerationOptions, tools: list[dict] | None = None
     ) -> AsyncIterator[ChatChunk]:
         payload = {
             "model": model,
@@ -106,6 +106,8 @@ class OllamaProvider:
                 "num_predict": options.max_tokens,
             },
         }
+        if tools:
+            payload["tools"] = tools
         try:
             async for chunk in self._stream(payload):
                 yield chunk
@@ -125,6 +127,8 @@ class OllamaProvider:
                         raise ModelNotFoundError(msg or f"Model '{payload['model']}' is not installed.")
                     if resp.status_code == 400 and payload.get("think") is False and "think" in msg.lower():
                         raise _ThinkUnsupported
+                    if resp.status_code == 400 and "tools" in msg.lower():
+                        raise ProviderError(f"Model '{payload['model']}' does not support tools: {msg}")
                     raise ProviderError(f"Ollama returned HTTP {resp.status_code}: {msg}")
                 async for line in resp.aiter_lines():
                     if not line.strip():
@@ -138,7 +142,18 @@ class OllamaProvider:
                     message = obj.get("message") or {}
                     done = bool(obj.get("done"))
                     finished = finished or done
+                    calls = []
+                    for tc in message.get("tool_calls") or []:
+                        fn = tc.get("function") or {}
+                        args = fn.get("arguments")
+                        if isinstance(args, str):  # some models send JSON text instead of an object
+                            try:
+                                args = json.loads(args)
+                            except ValueError:
+                                args = {"_raw": args}
+                        calls.append({"name": str(fn.get("name", "")), "arguments": args if isinstance(args, dict) else {}})
                     yield ChatChunk(
+                        tool_calls=calls,
                         content=message.get("content") or "",
                         thinking=message.get("thinking") or "",
                         done=done,

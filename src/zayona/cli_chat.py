@@ -1,5 +1,6 @@
 """Interactive chat REPL. All intelligence and storage stay in the backend; this only renders."""
 
+import json
 import re
 from collections.abc import Callable
 from datetime import datetime
@@ -19,6 +20,8 @@ HELP = """[bold]Commands[/bold]
   /delete            delete this conversation (asks first)
   /model \\[name]      show or change the model for this conversation
   /think on|off|default   turn the model's reasoning stream on or off
+  /agent on|off      let the model use tools (file access, maths, time); actions ask first
+  /tools             list the tools the agent can use
   /unload            free the model from GPU memory
   /exit              leave (also Ctrl+D)
 [dim]Ctrl+C while a reply is streaming stops it; the text so far is kept.[/dim]"""
@@ -36,6 +39,15 @@ def local_time(iso: str) -> str:
         return iso
 
 
+def print_tools(console: Console, tools: list[dict]) -> None:
+    table = Table(show_header=True, header_style="bold")
+    for col in ("Tool", "Permission", "Asks first", "What it does"):
+        table.add_column(col)
+    for t in tools:
+        table.add_row(t["name"], t["category"], "yes" if t["requires_approval"] else "no", t["description"])
+    console.print(table)
+
+
 class ChatSession:
     def __init__(
         self,
@@ -47,6 +59,7 @@ class ChatSession:
         think: bool | None = None,
         read_line: Callable[[], str] | None = None,
         confirm: Callable[[str], bool] | None = None,
+        agent: bool = False,
     ):
         self.api = api
         self.console = console
@@ -55,6 +68,7 @@ class ChatSession:
         self.think = think
         self._read_line = read_line
         self._confirm = confirm or (lambda _msg: False)
+        self.agent = agent
 
     # -- rendering -------------------------------------------------------------------------
 
@@ -86,7 +100,7 @@ class ChatSession:
             body["think"] = self.think
         ok = True
         in_thinking = False
-        stream = self.api.chat_stream(self.conversation_id, body)
+        stream = self.api.chat_stream(self.conversation_id, body, agent=self.agent)
         try:
             for ev in stream:
                 kind = ev.get("type")
@@ -105,8 +119,23 @@ class ChatSession:
                         self._say("[answer] ", "dim", end="")
                         in_thinking = False
                     self._say(ev["content"], end="")
+                elif kind == "tool_call":
+                    self._say("")
+                    self._say(f"[tool] {ev['name']} {json.dumps(ev['arguments'], ensure_ascii=False)}", "cyan")
+                elif kind == "approval_required":
+                    self._say(f"[approval needed: {ev['category']}] {ev['summary']}", "bold yellow")
+                    for k, v in ev["arguments"].items():
+                        self._say(f"    {k}: {str(v)[:300]}", "yellow")
+                    approved = self._confirm(f"Allow this action? (auto-denies in {ev['timeout_s']:g}s)")
+                    self.api.decide(ev["approval_id"], approved)
+                elif kind == "tool_result":
+                    shown = ev["output"] if len(ev["output"]) <= 400 else ev["output"][:400] + " ..."
+                    self._say(f"[{'ok' if ev['ok'] else ev['status']}] {shown}", "green" if ev["ok"] else "red")
+                    self.console.print("[bold magenta]zayona>[/] ", end="")
                 elif kind == "done":
                     self._say("")
+                    if ev.get("stopped") == "max_steps":
+                        self._say("(step limit reached)", "yellow")
                     if ev.get("stopped") == "cancelled":
                         self._say("(stopped; the text so far was saved)", "yellow")
                     stats = ev.get("stats") or {}
@@ -164,6 +193,13 @@ class ChatSession:
                 self._model(arg)
             elif cmd == "think":
                 self._think(arg)
+            elif cmd == "agent":
+                if arg.lower() not in {"on", "off"}:
+                    raise CliError("Usage: /agent on|off")
+                self.agent = arg.lower() == "on"
+                self._say(f"Agent mode: {arg.lower()}.", "dim")
+            elif cmd == "tools":
+                print_tools(self.console, self.api.tools())
             elif cmd == "unload":
                 res = self.api.unload(self.model)
                 self._say(f"Unloaded {res['unloaded']} from memory.", "dim")

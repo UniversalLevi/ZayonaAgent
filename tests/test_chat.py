@@ -40,7 +40,7 @@ class FakeProvider:
             raise ProviderUnavailable("Cannot connect to Ollama")
         return [ModelInfo(m, 123) for m in self.models]
 
-    async def stream_chat(self, model, messages, options):
+    async def stream_chat(self, model, messages, options, tools=None):
         self.calls.append({"model": model, "messages": messages, "options": options})
         self.open_streams += 1
         try:

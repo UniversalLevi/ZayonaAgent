@@ -48,6 +48,7 @@ class _Active:
     task: asyncio.Task | None = None
     cancelled: bool = False
     task_cancelled: bool = False
+    event: asyncio.Event = field(default_factory=asyncio.Event)  # set on cancel; lets tool waits stop early
 
     def cancel_task(self) -> None:
         """Cancel the provider reader exactly once. A second cancel() would interrupt the cleanup
@@ -58,6 +59,7 @@ class _Active:
 
     def cancel(self) -> None:
         self.cancelled = True
+        self.event.set()
         self.cancel_task()
         self.queue.put_nowait(_CANCELLED)  # wakes the consumer even if the task never started
 
@@ -114,6 +116,16 @@ class ChatService:
         )
         build_context(history + [("user", content)], s.system_prompt, options.num_ctx, options.max_tokens)
         return Generation(conversation_id, content, chosen, persist_model, options)
+
+    def acquire(self, conversation_id: str) -> _Active:
+        """Take the single generation slot (used by the agent engine too)."""
+        if self._current is not None:
+            raise BusyError("Another generation is already running. Wait for it or cancel it.")
+        self._current = _Active(conversation_id)
+        return self._current
+
+    def release(self) -> None:
+        self._current = None
 
     def cancel(self, conversation_id: str) -> bool:
         if self._current is not None and self._current.conversation_id == conversation_id:

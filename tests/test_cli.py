@@ -78,14 +78,16 @@ class FakeApi:
         ]
         self.created, self.bodies, self.cancelled, self.updated, self.deleted, self.unloaded = [], [], [], [], [], []
         self.stream_closed = False
+        self.decisions, self.agent_used = [], None
         self.convs = [{"id": "aaaa1111-x", "title": "Old chat", "model": None, "message_count": 2, "updated_at": "2026-01-01T00:00:00Z"}]
 
     def create_conversation(self, title=None, model=None):
         self.created.append((title, model))
         return {"id": "new-id-1234"}
 
-    def chat_stream(self, cid, body):
+    def chat_stream(self, cid, body, agent=False):
         self.bodies.append((cid, body))
+        self.agent_used = agent
         try:
             for ev in self.script:
                 if ev == "INTERRUPT":
@@ -93,6 +95,13 @@ class FakeApi:
                 yield ev
         finally:
             self.stream_closed = True
+
+    def decide(self, aid, approve):
+        self.decisions.append((aid, approve))
+        return {}
+
+    def tools(self):
+        return [{"name": "write_file", "category": "write", "requires_approval": True, "description": "Write a file"}]
 
     def cancel(self, cid):
         self.cancelled.append(cid)
@@ -253,7 +262,7 @@ def test_repl_loop_handles_blank_ctrl_c_errors_and_eof():
     out = buf.getvalue()
     assert "use /exit or Ctrl+D" in out and "Hello" in out and len(api.bodies) == 1
 
-    def failing_stream(cid, body):
+    def failing_stream(cid, body, **_kw):
         raise CliError("backend went away")
         yield
 
@@ -439,3 +448,43 @@ def test_start_reports_a_backend_that_crashes_on_startup(monkeypatch, tmp_path):
     assert r.exit_code == 1 and "exited during startup" in r.output and "zayona.stderr.log" in r.output
     assert not (tmp_path / "zayona.pid").exists()
     assert "not a valid SQLite database" in (tmp_path / "zayona.stderr.log").read_text()
+
+
+def make_agent_session(script, confirm):
+    api = FakeApi(script)
+    buf = io.StringIO()
+    session = ChatSession(api, Console(file=buf, width=100, force_terminal=False, color_system=None), confirm=confirm, agent=True)
+    return api, session, buf
+
+
+AGENT_SCRIPT = [
+    {"type": "start", "run_id": "r1", "model": "m", "tools": ["write_file"]},
+    {"type": "tool_call", "call_id": "c1", "name": "write_file", "arguments": {"path": "a.txt", "content": "hi"}, "needs_approval": True, "category": "write"},
+    {"type": "approval_required", "approval_id": "ap1", "call_id": "c1", "name": "write_file", "arguments": {"path": "a.txt", "content": "hi"},
+     "category": "write", "summary": "Write 2 characters to a.txt", "timeout_s": 120},
+    {"type": "tool_result", "call_id": "c1", "name": "write_file", "ok": True, "status": "ok", "output": "Wrote 2 characters to a.txt.", "duration_s": 0.1},
+    {"type": "token", "content": "Saved."},
+    {"type": "done", "run_id": "r1", "status": "completed", "stopped": None, "message_id": 3, "steps": 3},
+]
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_agent_mode_asks_before_actions_and_reports_the_answer(answer):
+    asked = []
+    api, session, buf = make_agent_session(AGENT_SCRIPT, lambda msg: asked.append(msg) or answer)
+    assert session.send("save a file") is True
+    assert api.agent_used is True and api.decisions == [("ap1", answer)]
+    out = buf.getvalue()
+    assert "[tool] write_file" in out and "approval needed" in out and "Write 2 characters to a.txt" in out
+    assert "Wrote 2 characters" in out and "Saved." in out and len(asked) == 1
+
+
+def test_agent_commands_toggle_mode_and_list_tools():
+    api, session, buf = make_agent_session([], lambda m: False)
+    session.agent = False
+    session.handle_command("/agent on")
+    assert session.agent is True
+    session.handle_command("/agent maybe")
+    session.handle_command("/tools")
+    out = buf.getvalue()
+    assert "Usage: /agent on|off" in out and "write_file" in out and "yes" in out
