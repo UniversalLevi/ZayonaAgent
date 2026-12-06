@@ -43,6 +43,14 @@ class Settings(BaseSettings):
     def log_dir(self) -> Path:
         return self.data_dir / "logs"
 
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "zayona.db"
+
+    @property
+    def backup_dir(self) -> Path:
+        return self.data_dir / "backups"
+
 
 @lru_cache
 def get_settings() -> Settings:

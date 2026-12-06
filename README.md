@@ -20,3 +20,10 @@ Logs: data\logs\zayona.log.
 
 ## Status
 Phase 1 verified on Linux/Python 3.13 only; Windows verification pending.
+
+## Phase 2: database
+SQLite at data\zayona.db (WAL mode), migrated automatically at startup with Alembic.
+A backup is written to data\backups\ before any pending migration on an existing database.
+A corrupt database is never modified; the backend refuses to start and says so in the log.
+Endpoints: POST/GET /conversations, GET/PATCH/DELETE /conversations/{id},
+POST/GET /conversations/{id}/messages. Interactive docs: http://127.0.0.1:8765/docs
