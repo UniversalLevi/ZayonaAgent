@@ -63,6 +63,15 @@ async def list_models(request: Request):
     }
 
 
+@router.post("/models/load")
+async def load_model(body: UnloadRequest, request: Request):
+    """Warm a model up so the first reply is fast. Blocks until loaded (clients call it in the background)."""
+    settings = request.app.state.settings
+    model = body.model or settings.default_model
+    await request.app.state.provider.load(model, settings.keep_alive)
+    return {"loaded": model}
+
+
 @router.post("/models/unload")
 async def unload_model(body: UnloadRequest, request: Request):
     model = body.model or request.app.state.settings.default_model

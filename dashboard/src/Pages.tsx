@@ -1,0 +1,71 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, ApiError, type Health, type ModelsInfo } from "./api";
+import { formatSize, formatUptime } from "./route";
+
+function usePoll<T>(fn: () => Promise<T>, ms: number) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = useCallback(async () => {
+    try { setData(await fn()); setError(null); }
+    catch (e) { setError(e instanceof ApiError ? e.message : "Request failed."); }
+  }, [fn]);
+  useEffect(() => { void refresh(); if (!ms) return; const t = setInterval(() => void refresh(), ms); return () => clearInterval(t); }, [refresh, ms]);
+  return { data, error, refresh };
+}
+
+const Page = ({ title, children }: { title: string; children: React.ReactNode }) => (
+  <div className="h-full overflow-y-auto"><div className="mx-auto max-w-3xl px-4 py-6 pl-14 md:pl-4">
+    <h1 className="mb-5 text-lg font-semibold">{title}</h1>{children}</div></div>
+);
+const Card = ({ children }: { children: React.ReactNode }) => <div className="rounded-xl border border-line bg-panel p-4">{children}</div>;
+const Err = ({ text }: { text: string }) => <p role="alert" className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">{text}</p>;
+const Dot = ({ ok }: { ok: boolean }) => <span className={`mr-2 inline-block h-2 w-2 rounded-full ${ok ? "bg-emerald-400" : "bg-red-400"}`} />;
+const Row = ({ k, children }: { k: string; children: React.ReactNode }) => (
+  <div className="flex justify-between gap-4 border-b border-line py-2 text-sm last:border-0"><span className="text-muted">{k}</span><span className="text-right">{children}</span></div>
+);
+
+export function StatusPage() {
+  const { data: h, error, refresh } = usePoll<Health>(api.health, 5000);
+  const [msg, setMsg] = useState<string | null>(null);
+  const act = async (fn: () => Promise<unknown>, done: string) => {
+    setMsg("Working..."); try { await fn(); setMsg(done); } catch (e) { setMsg(e instanceof ApiError ? e.message : "Failed."); } void refresh();
+  };
+  return (
+    <Page title="Status">
+      {error && <Err text={error} />}
+      {h && <Card>
+        <Row k="Backend"><Dot ok={h.status === "ok"} />{h.status} · v{h.version} · up {formatUptime(h.uptime_s)}</Row>
+        <Row k="Database"><Dot ok={h.database.ok} />{h.database.ok ? "ok" : "error"}</Row>
+        <Row k="Ollama"><Dot ok={h.ollama.available} />{h.ollama.available ? `reachable · ${h.ollama.models.length} model(s)` : h.ollama.error ?? "unavailable"}</Row>
+        <Row k="Default model"><Dot ok={h.ollama.default_model_installed} />{h.ollama.default_model}{h.ollama.default_model_installed ? "" : " (not installed)"}</Row>
+      </Card>}
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button onClick={() => void act(() => api.loadModel(), "Model loaded into memory.")} className="rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-raised">Load model</button>
+        <button onClick={() => void act(() => api.unloadModel(), "Model unloaded from memory.")} className="rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-raised">Unload model</button>
+      </div>
+      {msg && <p className="mt-3 text-sm text-muted">{msg}</p>}
+    </Page>
+  );
+}
+
+export function ModelsPage() {
+  const { data, error } = usePoll<ModelsInfo>(api.models, 0);
+  return (
+    <Page title="Models">
+      {error && <Err text={error} />}
+      {data && <Card>{data.models.length === 0 ? <p className="text-sm text-muted">No models installed. Run: ollama pull {data.default_model}</p>
+        : data.models.map((m) => <Row key={m.name} k={m.name}>{formatSize(m.size_bytes)}{m.name === data.default_model && <span className="ml-2 rounded bg-accent/15 px-1.5 py-0.5 text-xs text-accent">default</span>}</Row>)}</Card>}
+    </Page>
+  );
+}
+
+export function SettingsPage() {
+  const { data, error } = usePoll<Record<string, unknown>>(api.config, 0);
+  return (
+    <Page title="Settings">
+      <p className="mb-4 text-sm text-muted">Read-only. Change values with environment variables (ZAYONA_*) or the .env file, then restart the backend.</p>
+      {error && <Err text={error} />}
+      {data && <Card>{Object.entries(data).map(([k, v]) => <Row key={k} k={`ZAYONA_${k.toUpperCase()}`}><span className="break-all font-mono text-xs">{String(v)}</span></Row>)}</Card>}
+    </Page>
+  );
+}

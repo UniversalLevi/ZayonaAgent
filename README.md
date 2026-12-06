@@ -37,3 +37,19 @@ generated so far. Thinking mode is OFF by default (ZAYONA_THINK=true to enable) 
 Settings (ZAYONA_ prefix): MAX_TOKENS, TEMPERATURE, THINK, KEEP_ALIVE, GENERATION_TIMEOUT_S,
 GENERATION_IDLE_TIMEOUT_S, SYSTEM_PROMPT, NUM_CTX. OLLAMA_URL must be this machine; cloud URLs are refused.
 Context is trimmed oldest-first using a conservative character-based token estimate (no tokenizer offline).
+
+## Phase 4: terminal interface
+After `pip install -e ".[dev]"` the `zayona` command is available inside the venv.
+    zayona start | stop | status | doctor | config | models | unload
+    zayona chat              interactive chat (auto-starts the backend); /help inside for commands
+    zayona chat -m "text"    one message, prints the reply and exits
+    zayona chat --last       continue the most recent conversation (or -c <id prefix>)
+    zayona conversations [show|rename|delete]
+Ctrl+C while a reply streams stops it and keeps the text so far. Command history: data\cli_history.txt.
+The CLI is a thin client of the backend, so it shares the same database as the future dashboard.
+
+## Browser protection (needed before the dashboard)
+The backend only answers requests whose Host header is 127.0.0.1/localhost/::1 (blocks DNS rebinding)
+and refuses POST/PATCH/DELETE carrying an Origin header from any other site. The CLI, curl and scripts
+send no Origin and are unaffected. GET /config shows the effective settings (read-only).
+`zayona dashboard` opens the built dashboard (served by the backend at http://127.0.0.1:8765/).

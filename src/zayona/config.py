@@ -11,8 +11,20 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
+def _project_root() -> Path | None:
+    """The source checkout (editable install), so data/.env are found from any working directory."""
+    root = Path(__file__).resolve().parents[2]
+    return root if (root / "pyproject.toml").is_file() else None
+
+
+_ROOT = _project_root()
+DEFAULT_DATA_DIR = (_ROOT / "data") if _ROOT else (Path.home() / ".zayona")
+ENV_FILE = str(_ROOT / ".env") if _ROOT else ".env"
+DEFAULT_DASHBOARD_DIR = (_ROOT / "dashboard" / "dist") if _ROOT else (Path.home() / ".zayona" / "dashboard")
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="ZAYONA_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="ZAYONA_", env_file=ENV_FILE, extra="ignore")
 
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1024, le=65535)
@@ -23,8 +35,9 @@ class Settings(BaseSettings):
     default_model: str = "qwen3.5:4b"
     num_ctx: int = Field(default=4096, ge=512, le=32768)
 
-    data_dir: Path = Path("data")
+    data_dir: Path = DEFAULT_DATA_DIR
     log_level: str = "INFO"
+    dashboard_dir: Path = DEFAULT_DASHBOARD_DIR
 
     # Generation
     generation_timeout_s: float = Field(default=300, gt=0, le=3600)

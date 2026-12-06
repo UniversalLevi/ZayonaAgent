@@ -70,6 +70,16 @@ class OllamaProvider:
         except (ValueError, KeyError) as e:
             raise ProviderError("Ollama returned an unreadable model list.") from e
 
+    async def load(self, model: str, keep_alive: str) -> None:
+        """Load a model into memory without generating anything (an empty prompt just loads it)."""
+        try:
+            resp = await self._client.post("/api/generate", json={"model": model, "keep_alive": keep_alive})
+            if resp.status_code == 404:
+                raise ModelNotFoundError(f"Model '{model}' is not installed.")
+            resp.raise_for_status()
+        except httpx.HTTPError as e:
+            raise _map_error(e, self._base) from e
+
     async def unload(self, model: str) -> None:
         try:
             resp = await self._client.post(

@@ -6,7 +6,8 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
@@ -23,8 +24,28 @@ from .ollama_health import check_ollama
 from .ollama_provider import OllamaProvider
 from .provider import ModelNotFoundError, ModelProvider, ProviderError, ProviderTimeout, ProviderUnavailable
 from .repository import NotFoundError
+from .security import LocalOnlyMiddleware
 
 log = logging.getLogger("zayona.app")
+
+# The dashboard renders untrusted model output, so it gets a strict policy: only our own scripts and
+# styles, no framing (clickjacking), no third-party requests of any kind (local-first).
+class SecureStaticFiles(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        resp = super().file_response(*args, **kwargs)
+        resp.headers.update(DASHBOARD_HEADERS)
+        return resp
+
+
+DASHBOARD_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 def create_app(settings: Settings | None = None, provider: ModelProvider | None = None) -> FastAPI:
@@ -58,6 +79,7 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
         log.info("Zayona shutting down")
 
     app = FastAPI(title="Zayona Agent", version=__version__, lifespan=lifespan)
+    app.add_middleware(LocalOnlyMiddleware, ports={settings.port, 5173, 4173})
     app.include_router(conversations_router)
     app.include_router(chat_router)
 
@@ -110,6 +132,11 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
             },
         }
 
+    @app.get("/config")
+    async def effective_config():
+        """Read-only view of the effective settings (none are secrets). Change them via env vars/.env."""
+        return settings.model_dump(mode="json")
+
     @app.post("/admin/shutdown")
     async def shutdown(x_zayona_token: str | None = Header(default=None)):
         if not x_zayona_token or not secrets.compare_digest(x_zayona_token, app.state.token):
@@ -120,5 +147,32 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
         log.info("Shutdown requested")
         server.should_exit = True
         return {"status": "shutting down"}
+
+    # Dashboard (built React app). Registered last so every API route above wins.
+    dist = settings.dashboard_dir
+    if (dist / "index.html").is_file():
+        if (dist / "assets").is_dir():
+            app.mount("/assets", SecureStaticFiles(directory=dist / "assets"), name="assets")
+
+        @app.get("/", include_in_schema=False)
+        async def dashboard_index():
+            return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache", **DASHBOARD_HEADERS})
+
+        @app.get("/{path:path}", include_in_schema=False)
+        async def dashboard_file(path: str):
+            target = (dist / path).resolve()
+            if target.is_file() and target.is_relative_to(dist.resolve()):
+                return FileResponse(target, headers=DASHBOARD_HEADERS)
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
+    else:
+
+        @app.get("/", include_in_schema=False)
+        async def root():
+            return {
+                "name": "Zayona Agent",
+                "version": __version__,
+                "dashboard": "not built yet",
+                "api_docs": "/docs",
+            }
 
     return app

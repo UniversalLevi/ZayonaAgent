@@ -31,6 +31,7 @@ class FakeProvider:
 
     def __init__(self, script=("Hello", " world"), models=("qwen3.5:4b",)):
         self.script, self.models, self.calls, self.unloaded = list(script), list(models), [], []
+        self.loaded = []
         self.unavailable = False
         self.open_streams = 0
 
@@ -56,6 +57,11 @@ class FakeProvider:
         finally:
             await asyncio.sleep(0.05)  # closing a real HTTP connection is asynchronous too
             self.open_streams -= 1
+
+    async def load(self, model, keep_alive):
+        if self.unavailable:
+            raise ProviderUnavailable("Cannot connect to Ollama")
+        self.loaded.append((model, keep_alive))
 
     async def unload(self, model):
         self.unloaded.append(model)
@@ -238,6 +244,14 @@ def test_generation_timeout_saves_partial(tmp_path):
 def test_cancel_endpoint_when_idle(env):
     client, cid, _ = env
     assert client.post(f"/conversations/{cid}/cancel").json() == {"cancelled": False}
+
+
+def test_model_warmup_endpoint(env):
+    client, _, provider = env
+    assert client.post("/models/load", json={}).json() == {"loaded": "qwen3.5:4b"}
+    assert provider.loaded == [("qwen3.5:4b", "5m")]
+    provider.unavailable = True
+    assert client.post("/models/load", json={}).status_code == 503
 
 
 def test_models_endpoints(env):
@@ -469,6 +483,19 @@ async def test_ollama_retries_without_think_when_unsupported(tmp_path):
 
     chunks = await collect(provider_for(handler, tmp_path))
     assert chunks[0].content == "ok" and "think" in bodies[0] and "think" not in bodies[1]
+
+
+async def test_ollama_load_sends_empty_generate_with_keep_alive(tmp_path):
+    seen = {}
+
+    def handler(request):
+        seen["path"], seen["body"] = request.url.path, json.loads(request.content)
+        return httpx.Response(200, json={"done": True})
+
+    await provider_for(handler, tmp_path).load("qwen3.5:4b", "5m")
+    assert seen == {"path": "/api/generate", "body": {"model": "qwen3.5:4b", "keep_alive": "5m"}}
+    with pytest.raises(ModelNotFoundError):
+        await provider_for(lambda r: httpx.Response(404, json={"error": "x"}), tmp_path).load("nope", "5m")
 
 
 async def test_ollama_list_and_unload(tmp_path):
