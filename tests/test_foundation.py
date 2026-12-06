@@ -102,3 +102,28 @@ def test_log_file_created(tmp_path):
     with TestClient(create_app(settings)):
         pass
     assert (tmp_path / "logs" / "zayona.log").exists()
+
+
+def test_shutdown_requires_token_and_signals_server(tmp_path):
+    settings = make_settings(tmp_path, ollama_url="http://127.0.0.1:1", ollama_timeout_s=1)
+
+    class FakeServer:
+        should_exit = False
+
+    app = create_app(settings)
+    with TestClient(app) as client:
+        app.state.server = FakeServer()
+        assert client.post("/admin/shutdown").status_code == 403
+        assert client.post("/admin/shutdown", headers={"X-Zayona-Token": "wrong"}).status_code == 403
+        assert not app.state.server.should_exit
+        token = (tmp_path / "zayona.token").read_text()
+        assert client.post("/admin/shutdown", headers={"X-Zayona-Token": token}).status_code == 200
+        assert app.state.server.should_exit
+    assert not (tmp_path / "zayona.token").exists()  # removed on shutdown
+
+
+def test_shutdown_unavailable_without_launcher(tmp_path):
+    settings = make_settings(tmp_path, ollama_url="http://127.0.0.1:1", ollama_timeout_s=1)
+    with TestClient(create_app(settings)) as client:
+        token = (tmp_path / "zayona.token").read_text()
+        assert client.post("/admin/shutdown", headers={"X-Zayona-Token": token}).status_code == 503

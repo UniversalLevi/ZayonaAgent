@@ -5,6 +5,7 @@ import sys
 import uvicorn
 from pydantic import ValidationError
 
+from .app import create_app
 from .config import get_settings
 
 
@@ -14,13 +15,12 @@ def main() -> int:
     except ValidationError as e:
         print(f"Invalid configuration:\n{e}", file=sys.stderr)
         return 2
-    uvicorn.run(
-        "zayona.app:create_app",
-        factory=True,
-        host=settings.host,
-        port=settings.port,
-        log_level="warning",
+    app = create_app(settings)
+    server = uvicorn.Server(
+        uvicorn.Config(app, host=settings.host, port=settings.port, log_level="warning")
     )
+    app.state.server = server
+    server.run()
     return 0
 
 
