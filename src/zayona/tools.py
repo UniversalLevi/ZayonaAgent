@@ -27,6 +27,8 @@ class Tool:
     category: str
     handler: Callable[[dict, "ToolContext"], Awaitable[str]]
     describe: Callable[[dict], str] | None = None  # human-readable summary for approval prompts
+    preview: Callable[[dict, "ToolContext"], str | None] | None = None  # e.g. a diff shown before approval
+    long_running: bool = False  # uses the (longer) command timeout instead of the normal tool timeout
 
     @property
     def requires_approval(self) -> bool:
@@ -46,6 +48,7 @@ class Tool:
 class ToolContext:
     workspace: Path
     max_output: int = 4000
+    command_timeout: float = 120.0
 
 
 _TYPES: dict[str, tuple[type, ...]] = {
@@ -108,15 +111,57 @@ class ToolRegistry:
 # ---- built-in tools ---------------------------------------------------------------------
 
 
-def resolve_in_workspace(ctx: ToolContext, raw: str) -> Path:
-    """Resolve a path and refuse anything outside the workspace (.. segments, absolute paths, symlinks)."""
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".pytest_cache", ".mypy_cache", ".next", "target", ".zayona-backups"}
+SENSITIVE_SUFFIXES = (".pem", ".key", ".pfx", ".p12")
+SENSITIVE_NAMES = {".npmrc", ".pypirc", ".netrc"}
+
+
+def is_sensitive(path: Path) -> bool:
+    """Files that usually hold credentials. The agent never reads them, so secrets cannot end up in prompts or logs."""
+    n = path.name.lower()
+    if n.startswith(".env") and not n.endswith((".example", ".sample", ".template")):
+        return True
+    return n in SENSITIVE_NAMES or n.endswith(SENSITIVE_SUFFIXES) or n.startswith(("id_rsa", "id_ed25519", "id_ecdsa"))
+
+
+def resolve_in_workspace(ctx: ToolContext, raw: str, *, write: bool = False) -> Path:
+    """Resolve a path and refuse anything outside the project (.. segments, absolute paths, symlinks)."""
     if ":" in raw or "\0" in raw:  # drive letters, UNC-ish forms and Windows alternate data streams
         raise ToolError(f"Path '{raw}' is outside the workspace. Use paths relative to the workspace folder.")
     root = ctx.workspace.resolve()
     target = (root / raw).resolve()
     if not target.is_relative_to(root):
         raise ToolError(f"Path '{raw}' is outside the workspace. Use paths relative to the workspace folder.")
+    parts = target.relative_to(root).parts
+    if ".git" in parts:
+        raise ToolError("The .git folder is off limits. Use the git_* tools instead.")
+    if write and any(p.startswith(".zayona") for p in parts):
+        raise ToolError("That location is reserved.")
     return target
+
+
+def backup_file(ctx: ToolContext, target: Path) -> str:
+    """Copy the current version aside before it changes. Returns the version id (a timestamp)."""
+    root = ctx.workspace.resolve()
+    base = root / ".zayona-backups"
+    base.mkdir(exist_ok=True)
+    (base / ".gitignore").write_text("*\n", encoding="ascii")  # never pollute the user's git status
+    version = datetime.now().strftime("%Y%m%d-%H%M%S")
+    n = 0
+    while (dest := base / (version if n == 0 else f"{version}-{n}") / target.relative_to(root)).exists():
+        n += 1
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(target, dest)
+    return dest.relative_to(base).parts[0]
+
+
+def make_diff(path: str, before: str | None, after: str, limit: int = 3000) -> str:
+    import difflib
+
+    a = [] if before is None else before.replace("\r\n", "\n").splitlines(keepends=True)
+    b = after.replace("\r\n", "\n").splitlines(keepends=True)
+    diff = "".join(difflib.unified_diff(a, b, "(new file)" if before is None else f"a/{path}", f"b/{path}", n=2))
+    return diff if len(diff) <= limit else diff[:limit] + "\n...[diff truncated]"
 
 
 _OPS = {
@@ -171,34 +216,44 @@ MAX_WRITE_CHARS = 100_000
 
 async def _read_file(args: dict, ctx: ToolContext) -> str:
     target = resolve_in_workspace(ctx, args["path"])
+    if is_sensitive(target):
+        raise ToolError("That file may contain credentials, so the agent is not allowed to read it.")
     if not target.is_file():
         raise ToolError(f"File '{args['path']}' does not exist.")
     data = target.read_bytes()[:MAX_READ_BYTES]
     try:
-        return data.decode("utf-8")
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise ToolError("That file is not UTF-8 text.") from None
+    if "start" in args or "end" in args:
+        lines = text.splitlines()
+        a, b = max(int(args.get("start", 1)), 1), int(args.get("end", len(lines)))
+        return "\n".join(f"{i}: {line}" for i, line in enumerate(lines[a - 1 : b], start=a)) or "(no lines in that range)"
+    return text
 
 
 async def _write_file(args: dict, ctx: ToolContext) -> str:
     content = args["content"]
     if len(content) > MAX_WRITE_CHARS:
         raise ToolError(f"Content is too large (limit {MAX_WRITE_CHARS} characters).")
-    target = resolve_in_workspace(ctx, args["path"])
+    target = resolve_in_workspace(ctx, args["path"], write=True)
     if target.is_dir():
         raise ToolError(f"'{args['path']}' is a folder.")
-    if any(part.startswith(".zayona") for part in target.relative_to(ctx.workspace.resolve()).parts):
-        raise ToolError("That location is reserved.")
-    backup_note = ""
+    note = ""
     if target.exists():  # rollback: the previous version is kept
-        trash = ctx.workspace.resolve() / ".zayona-backups"
-        trash.mkdir(exist_ok=True)
-        backup = trash / f"{datetime.now():%Y%m%d-%H%M%S}-{target.name}"
-        shutil.copy2(target, backup)
-        backup_note = f" Previous version saved as .zayona-backups/{backup.name}."
+        note = f" Previous version saved (version {backup_file(ctx, target)}; restore with restore_file)."
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8", newline="")
-    return f"Wrote {len(content)} characters to {args['path']}.{backup_note}"
+    return f"Wrote {len(content)} characters to {args['path']}.{note}"
+
+
+def _write_preview(args: dict, ctx: ToolContext) -> str | None:
+    try:
+        target = resolve_in_workspace(ctx, args["path"], write=True)
+        before = target.read_text(encoding="utf-8") if target.is_file() else None
+    except (ToolError, UnicodeDecodeError, OSError):
+        return None
+    return make_diff(args["path"], before, str(args.get("content", "")))
 
 
 def builtin_tools() -> list[Tool]:
@@ -216,18 +271,25 @@ def builtin_tools() -> list[Tool]:
             "list_files", "List files and folders in the workspace.",
             obj({"path": {**path, "description": "Folder relative to the workspace (default: the workspace root)."}}), "read", _list_files,
         ),
-        Tool("read_file", "Read a UTF-8 text file from the workspace.", obj({"path": path}, ["path"]), "read", _read_file),
+        Tool(
+            "read_file", "Read a UTF-8 text file. Optional start/end line numbers (1-based) return just that range with line numbers.",
+            obj({"path": path, "start": {"type": "integer", "description": "First line."}, "end": {"type": "integer", "description": "Last line."}}, ["path"]),
+            "read", _read_file,
+        ),
         Tool(
             "write_file", "Create or overwrite a text file in the workspace. Needs the user's approval.",
             obj({"path": path, "content": {"type": "string", "description": "Full new file content."}}, ["path", "content"]),
             "write", _write_file,
             describe=lambda a: f"Write {len(str(a.get('content', '')))} characters to {a.get('path')}",
+            preview=_write_preview,
         ),
     ]
 
 
 def default_registry() -> ToolRegistry:
+    from .devtools import dev_tools
+
     reg = ToolRegistry()
-    for t in builtin_tools():
+    for t in builtin_tools() + dev_tools():
         reg.register(t)
     return reg

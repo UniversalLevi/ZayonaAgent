@@ -16,6 +16,8 @@ from . import __version__
 from .agent import AgentService
 from .api_agent import router as agent_router
 from .api_chat import router as chat_router
+from .api_projects import router as projects_router
+from .projects import ProjectManager
 from .tools import default_registry
 from .api_conversations import router as conversations_router
 from .chat import BusyError, ChatService
@@ -66,7 +68,8 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
         app.state.provider = provider
         app.state.chat = ChatService(settings, provider, app.state.session_factory)
         app.state.registry = default_registry()
-        app.state.agent = AgentService(settings, provider, app.state.session_factory, app.state.chat, app.state.registry)
+        app.state.projects = ProjectManager(settings, app.state.session_factory)
+        app.state.agent = AgentService(settings, provider, app.state.session_factory, app.state.chat, app.state.registry, app.state.projects)
         if (n := app.state.agent.recover_interrupted()):
             log.warning("Marked %d interrupted agent run(s) as cancelled", n)
         # Shutdown token: readable only via the local filesystem, so a web page cannot stop the server.
@@ -90,6 +93,7 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
     app.include_router(conversations_router)
     app.include_router(chat_router)
     app.include_router(agent_router)
+    app.include_router(projects_router)
 
     @app.exception_handler(NotFoundError)
     async def not_found_handler(_request: Request, exc: NotFoundError):

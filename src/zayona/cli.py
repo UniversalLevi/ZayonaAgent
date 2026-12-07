@@ -2,6 +2,7 @@
 
 import functools
 import sys
+from pathlib import Path
 
 import typer
 from pydantic import ValidationError
@@ -155,6 +156,50 @@ def models():
     for m in info["models"]:
         table.add_row(m["name"], f"{m['size_bytes'] / 1e9:.1f} GB", "yes" if m["name"] == info["default_model"] else "")
     console.print(table)
+
+
+projects_app = typer.Typer(help="Choose which folder the agent works in.", invoke_without_command=True)
+app.add_typer(projects_app, name="projects")
+
+
+def _print_projects(info: dict) -> None:
+    table = _table("", "Project", "Folder")
+    for p in info["projects"]:
+        table.add_row("*" if p["active"] else "", p["name"], p["path"] + ("" if p["exists"] else "  (missing)"))
+    console.print(table)
+
+
+@projects_app.callback()
+@cli_command
+def projects_list(ctx: typer.Context):
+    """List projects (the active one is marked *)."""
+    if ctx.invoked_subcommand is None:
+        _print_projects(ApiClient(load_settings()).projects())
+
+
+@projects_app.command("add")
+@cli_command
+def projects_add(
+    path: str = typer.Argument(..., help="Folder of the project."),
+    name: str | None = typer.Option(None, "--name", help="Short name (default: the folder name)."),
+    use: bool = typer.Option(True, "--use/--no-use", help="Make it the active project."),
+):
+    """Add a project folder."""
+    _print_projects(ApiClient(load_settings()).add_project(str(Path(path).expanduser().resolve()), name, use))
+
+
+@projects_app.command("use")
+@cli_command
+def projects_use(name: str = typer.Argument(...)):
+    """Make a project the active one."""
+    _print_projects(ApiClient(load_settings()).use_project(name))
+
+
+@projects_app.command("remove")
+@cli_command
+def projects_remove(name: str = typer.Argument(...)):
+    """Forget a project (its folder is not touched)."""
+    _print_projects(ApiClient(load_settings()).remove_project(name))
 
 
 @app.command()

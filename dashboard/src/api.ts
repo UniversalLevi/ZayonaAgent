@@ -11,7 +11,7 @@ export type ChatEvent =
   | { type: "token"; content: string }
   | { type: "thinking"; content: string }
   | { type: "tool_call"; call_id: string; name: string; arguments: Record<string, unknown>; needs_approval: boolean; category: string | null }
-  | { type: "approval_required"; approval_id: string; call_id: string; name: string; arguments: Record<string, unknown>; category: string; summary: string; timeout_s: number }
+  | { type: "approval_required"; approval_id: string; call_id: string; name: string; arguments: Record<string, unknown>; category: string; summary: string; preview?: string | null; timeout_s: number }
   | { type: "approval_result"; call_id: string; approved: boolean; outcome: string }
   | { type: "tool_result"; call_id: string; name: string; ok: boolean; status: string; output: string; duration_s: number }
   | { type: "done"; status?: string; run_id?: string; stopped?: string | null; stats?: { tokens?: number; tokens_per_s?: number; duration_s?: number } }
@@ -21,6 +21,8 @@ export interface ToolInfo { name: string; description: string; category: string;
 export interface RunSummary { id: string; request: string; status: string; error: string | null; model: string; started_at: string; step_count: number }
 export interface RunStep { idx: number; kind: string; name: string | null; arguments: Record<string, unknown> | null; output: string | null; status: string; approval: string | null; duration_ms: number }
 export interface RunDetail extends RunSummary { steps: RunStep[] }
+
+export interface ProjectList { active: string; projects: { name: string; path: string; active: boolean; exists: boolean }[] }
 
 export class ApiError extends Error {}
 
@@ -61,6 +63,10 @@ export const api = {
     request<Conversation>("POST", "/conversations", { ...(title ? { title } : {}), ...(model ? { model } : {}) }),
   update: (id: string, patch: { title?: string; model?: string }) => request<Conversation>("PATCH", `/conversations/${id}`, patch),
   remove: (id: string) => request<void>("DELETE", `/conversations/${id}`),
+  projects: () => request<ProjectList>("GET", "/projects"),
+  addProject: (path: string, name?: string) => request<ProjectList>("POST", "/projects", { path, name: name || null, use: true }),
+  useProject: (name: string) => request<ProjectList>("POST", `/projects/${encodeURIComponent(name)}/use`),
+  removeProject: (name: string) => request<ProjectList>("DELETE", `/projects/${encodeURIComponent(name)}`),
   tools: () => request<ToolInfo[]>("GET", "/tools"),
   decide: (approvalId: string, approve: boolean) => request<unknown>("POST", `/approvals/${approvalId}`, { approve }),
   runs: (id: string) => request<RunSummary[]>("GET", `/conversations/${id}/runs`),

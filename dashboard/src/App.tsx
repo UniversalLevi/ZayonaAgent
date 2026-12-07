@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Conversation, type ModelsInfo } from "./api";
 import { chatHref, parseRoute, type Route } from "./route";
 import ChatView from "./ChatView";
-import { ModelsPage, SettingsPage, StatusPage, ToolsPage } from "./Pages";
+import { ModelsPage, SettingsPage, StatusPage, ToolsPage, ProjectsPage } from "./Pages";
 
 export default function App() {
   const [route, setRoute] = useState<Route>(parseRoute(location.hash));
@@ -64,6 +64,7 @@ export default function App() {
         </nav>
         <nav className="space-y-0.5 border-t border-line p-2" aria-label="Pages">
           <a href="#/models" className={navClass(route.page === "models")}>Models</a>
+          <a href="#/projects" className={navClass(route.page === "projects")}>Projects</a>
           <a href="#/tools" className={navClass(route.page === "tools")}>Tools</a>
           <a href="#/status" className={navClass(route.page === "status")}>Status</a>
           <a href="#/settings" className={navClass(route.page === "settings")}>Settings</a>
@@ -73,6 +74,7 @@ export default function App() {
       <main className="min-w-0 flex-1">
         {route.page === "chat" && <ChatView routeId={route.id} models={models} onChanged={() => void refresh()} />}
         {route.page === "models" && <ModelsPage />}
+        {route.page === "projects" && <ProjectsPage />}
         {route.page === "tools" && <ToolsPage />}
         {route.page === "status" && <StatusPage />}
         {route.page === "settings" && <SettingsPage />}

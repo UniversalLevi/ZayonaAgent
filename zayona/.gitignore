@@ -1,0 +1,7 @@
+.venv/
+data/
+__pycache__/
+*.egg-info/
+.env
+.pytest_cache/
+dashboard/dist/

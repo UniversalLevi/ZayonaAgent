@@ -11,7 +11,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -33,6 +33,10 @@ AGENT_PROMPT = (
     "If a tool fails, read the error and fix the arguments or try another approach; never repeat an identical failing call. "
     "Some tools need the user's approval; if it is denied, accept that and offer an alternative. "
     "When you are finished, answer concisely."
+    "\n\nFor software work: suggesting code and changing a project are different things. If the user asks how, what or why, "
+    "explain and show code in your reply and do not touch files. Only modify files when they ask you to. "
+    "Read a file before editing it, prefer edit_file for small changes, then run_tests when tests exist and report the real result honestly, "
+    "including failures. Use git_diff to show what changed. Never claim something worked unless a tool result shows it."
 )
 class _Cancelled(Exception):
     """The user cancelled while a tool call or approval was pending."""
@@ -51,9 +55,10 @@ class _Pending:
 class AgentService:
     def __init__(
         self, settings: Settings, provider: ModelProvider, session_factory: sessionmaker[Session],
-        chat: ChatService, registry: ToolRegistry,
+        chat: ChatService, registry: ToolRegistry, projects=None,
     ):
         self.settings, self.provider, self._sf, self.chat, self.registry = settings, provider, session_factory, chat, registry
+        self.projects = projects
         self._pending: dict[str, _Pending] = {}
 
     # -- approvals -----------------------------------------------------------------------------
@@ -186,9 +191,11 @@ class AgentService:
         saved = False
         turn_text: list[str] = []
         tools = self.registry.schemas()
-        ctx = ToolContext(s.workspace, s.agent_output_limit)
+        project, root = self.projects.active() if self.projects else ("default", s.workspace)
+        ctx = ToolContext(root, s.agent_output_limit, s.command_timeout_s)
+        options = replace(g.options, num_ctx=max(g.options.num_ctx, s.agent_num_ctx))
         try:
-            s.workspace.mkdir(parents=True, exist_ok=True)
+            root.mkdir(parents=True, exist_ok=True)
             with self._sf() as session:
                 repo = ConversationRepo(session)
                 if g.persist_model:
@@ -200,18 +207,18 @@ class AgentService:
             reserve = estimate_tokens(json.dumps(tools)) + 300
             try:
                 base, dropped = build_context(
-                    history, s.system_prompt + AGENT_PROMPT, g.options.num_ctx - reserve, g.options.max_tokens
+                    history, s.system_prompt + AGENT_PROMPT + f"\nActive project: {project}.", options.num_ctx - reserve, options.max_tokens
                 )
             except ContextTooLargeError as e:
                 status, err, saved = "failed", str(e), True
                 yield {"type": "error", "code": "context_too_large", "message": str(e), "partial_saved": False}
                 return
-            yield {"type": "start", "run_id": run_id, "model": g.model, "tools": self.registry.names(), "dropped_messages": dropped}
+            yield {"type": "start", "run_id": run_id, "model": g.model, "project": project, "tools": self.registry.names(), "dropped_messages": dropped}
 
             extra: list[dict] = []
             failures = 0
             seen: dict[str, int] = {}
-            budget = g.options.num_ctx - reserve - g.options.max_tokens - estimate_tokens(json.dumps(base))
+            budget = options.num_ctx - reserve - options.max_tokens - estimate_tokens(json.dumps(base))
 
             for _turn in range(s.agent_max_steps):
                 if active.event.is_set():
@@ -222,7 +229,7 @@ class AgentService:
                 queue: asyncio.Queue = asyncio.Queue()
                 active.queue = queue  # cancel() wakes this consumer
                 active.task, active.task_cancelled = None, False
-                pump = asyncio.create_task(self._pump(g.model, base + extra, g.options, tools, queue))
+                pump = asyncio.create_task(self._pump(g.model, base + extra, options, tools, queue))
                 active.task = pump
                 deadline = time.monotonic() + s.generation_timeout_s
                 turn_text, calls, t0 = [], [], time.monotonic()
@@ -248,7 +255,7 @@ class AgentService:
                         problem = ("internal", "Unexpected error while generating. See the log.")
                         break
                     chunk: ChatChunk = item
-                    if chunk.thinking and g.options.think:
+                    if chunk.thinking and options.think:
                         yield {"type": "thinking", "content": chunk.thinking}
                     if chunk.content:
                         turn_text.append(chunk.content)
@@ -312,12 +319,13 @@ class AgentService:
                             aid = str(uuid.uuid4())
                             fut = asyncio.get_running_loop().create_future()
                             summary = tool.describe(clean) if tool.describe else f"Run {name}"
+                            preview = tool.preview(clean, ctx) if tool.preview else None
                             self._pending[aid] = _Pending(fut, {
                                 "conversation_id": g.conversation_id, "run_id": run_id, "tool": name, "arguments": clean,
-                                "category": tool.category, "summary": summary,
+                                "category": tool.category, "summary": summary, "preview": preview,
                             })
                             yield {"type": "approval_required", "approval_id": aid, "call_id": call_id, "name": name, "arguments": clean,
-                                   "category": tool.category, "summary": summary, "timeout_s": s.approval_timeout_s}
+                                   "category": tool.category, "summary": summary, "preview": preview, "timeout_s": s.approval_timeout_s}
                             try:
                                 state, task = await self._guard(active, fut, s.approval_timeout_s)
                             finally:
@@ -330,12 +338,13 @@ class AgentService:
                                 tstatus = "denied"
                                 result = "The user denied this action." if approval == "denied" else "No approval was given in time; the action was not performed."
                                 raise ToolError(result)
-                        state, task = await self._guard(active, tool.handler(clean, ctx), s.agent_tool_timeout_s)
+                        limit = s.command_timeout_s + 10 if tool.long_running else s.agent_tool_timeout_s
+                        state, task = await self._guard(active, tool.handler(clean, ctx), limit)
                         if state == "cancelled":
                             raise _Cancelled
                         if state == "timeout":
                             tstatus = "timeout"
-                            raise ToolError(f"The tool timed out after {s.agent_tool_timeout_s:g}s.")
+                            raise ToolError(f"The tool timed out after {limit:g}s.")
                         exc = task.exception()
                         if isinstance(exc, ToolError):
                             tstatus = "error"

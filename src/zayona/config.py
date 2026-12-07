@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     agent_tool_timeout_s: float = Field(default=30.0, gt=0, le=600)
     agent_output_limit: int = Field(default=4000, ge=200, le=50000)
     approval_timeout_s: float = Field(default=120.0, gt=0, le=3600)
+    agent_num_ctx: int = Field(default=8192, ge=2048, le=32768)  # tool schemas + results need more room than plain chat
+    command_timeout_s: float = Field(default=120.0, gt=0, le=1800)  # upper limit for run_command / run_tests
     workspace_dir: Path | None = None  # the only folder file tools may touch (default: <data_dir>/workspace)
     system_prompt: str = "You are Zayona, a helpful local AI assistant. Be concise and accurate."
 

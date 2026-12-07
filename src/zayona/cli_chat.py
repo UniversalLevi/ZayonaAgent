@@ -124,12 +124,17 @@ class ChatSession:
                     self._say(f"[tool] {ev['name']} {json.dumps(ev['arguments'], ensure_ascii=False)}", "cyan")
                 elif kind == "approval_required":
                     self._say(f"[approval needed: {ev['category']}] {ev['summary']}", "bold yellow")
-                    for k, v in ev["arguments"].items():
-                        self._say(f"    {k}: {str(v)[:300]}", "yellow")
+                    if ev.get("preview"):
+                        for line in ev["preview"].splitlines()[:60]:
+                            style = "green" if line.startswith("+") else "red" if line.startswith("-") else "dim"
+                            self._say("    " + line, style)
+                    else:
+                        for k, v in ev["arguments"].items():
+                            self._say(f"    {k}: {str(v)[:300]}", "yellow")
                     approved = self._confirm(f"Allow this action? (auto-denies in {ev['timeout_s']:g}s)")
                     self.api.decide(ev["approval_id"], approved)
                 elif kind == "tool_result":
-                    shown = ev["output"] if len(ev["output"]) <= 400 else ev["output"][:400] + " ..."
+                    shown = ev["output"] if len(ev["output"]) <= 1200 else ev["output"][:1200] + " ..."
                     self._say(f"[{'ok' if ev['ok'] else ev['status']}] {shown}", "green" if ev["ok"] else "red")
                     self.console.print("[bold magenta]zayona>[/] ", end="")
                 elif kind == "done":

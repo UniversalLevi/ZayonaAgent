@@ -1,0 +1,121 @@
+export interface Conversation { id: string; title: string; model: string | null; message_count: number; updated_at: string }
+export interface Message { role: "user" | "assistant"; content: string; created_at?: string }
+export interface ConversationDetail extends Conversation { messages: Message[] }
+export interface ModelsInfo { default_model: string; models: { name: string; size_bytes: number }[] }
+export interface Health {
+  status: string; version: string; uptime_s: number; database: { ok: boolean };
+  ollama: { available: boolean; error?: string | null; models: string[]; default_model: string; default_model_installed: boolean };
+}
+export type ChatEvent =
+  | { type: "start"; dropped_messages?: number }
+  | { type: "token"; content: string }
+  | { type: "thinking"; content: string }
+  | { type: "tool_call"; call_id: string; name: string; arguments: Record<string, unknown>; needs_approval: boolean; category: string | null }
+  | { type: "approval_required"; approval_id: string; call_id: string; name: string; arguments: Record<string, unknown>; category: string; summary: string; preview?: string | null; timeout_s: number }
+  | { type: "approval_result"; call_id: string; approved: boolean; outcome: string }
+  | { type: "tool_result"; call_id: string; name: string; ok: boolean; status: string; output: string; duration_s: number }
+  | { type: "done"; status?: string; run_id?: string; stopped?: string | null; stats?: { tokens?: number; tokens_per_s?: number; duration_s?: number } }
+  | { type: "error"; message: string; partial_saved?: boolean };
+
+export interface ToolInfo { name: string; description: string; category: string; requires_approval: boolean }
+export interface RunSummary { id: string; request: string; status: string; error: string | null; model: string; started_at: string; step_count: number }
+export interface RunStep { idx: number; kind: string; name: string | null; arguments: Record<string, unknown> | null; output: string | null; status: string; approval: string | null; duration_ms: number }
+export interface RunDetail extends RunSummary { steps: RunStep[] }
+
+export interface ProjectList { active: string; projects: { name: string; path: string; active: boolean; exists: boolean }[] }
+export interface MemoryEntry { key: string; value: string; tags: string[]; created_at: string; updated_at: string }
+
+export class ApiError extends Error {}
+
+async function detail(resp: Response): Promise<string> {
+  try {
+    const d = (await resp.json()).detail;
+    if (Array.isArray(d)) return `Invalid input: ${d[0]?.msg ?? "rejected"}`;
+    if (d) return String(d);
+  } catch { /* not JSON */ }
+  return `Backend returned HTTP ${resp.status}`;
+}
+
+export async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  let resp: Response;
+  try {
+    resp = await fetch(path, {
+      method, signal,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new ApiError("Cannot reach the Zayona backend. Is it running? (zayona start)");
+  }
+  if (!resp.ok) throw new ApiError(await detail(resp));
+  return resp.status === 204 ? (undefined as T) : ((await resp.json()) as T);
+}
+
+export const api = {
+  health: () => request<Health>("GET", "/health"),
+  config: () => request<Record<string, unknown>>("GET", "/config"),
+  models: () => request<ModelsInfo>("GET", "/models"),
+  loadModel: (model?: string) => request<{ loaded: string }>("POST", "/models/load", { model: model ?? null }),
+  unloadModel: (model?: string) => request<{ unloaded: string }>("POST", "/models/unload", { model: model ?? null }),
+  conversations: () => request<Conversation[]>("GET", "/conversations?limit=200"),
+  conversation: (id: string) => request<ConversationDetail>("GET", `/conversations/${id}`),
+  create: (title?: string, model?: string | null) =>
+    request<Conversation>("POST", "/conversations", { ...(title ? { title } : {}), ...(model ? { model } : {}) }),
+  update: (id: string, patch: { title?: string; model?: string }) => request<Conversation>("PATCH", `/conversations/${id}`, patch),
+  remove: (id: string) => request<void>("DELETE", `/conversations/${id}`),
+  projects: () => request<ProjectList>("GET", "/projects"),
+  addProject: (path: string, name?: string) => request<ProjectList>("POST", "/projects", { path, name: name || null, use: true }),
+  useProject: (name: string) => request<ProjectList>("POST", `/projects/${encodeURIComponent(name)}/use`),
+  removeProject: (name: string) => request<ProjectList>("DELETE", `/projects/${encodeURIComponent(name)}`),
+  tools: () => request<ToolInfo[]>("GET", "/tools"),
+  decide: (approvalId: string, approve: boolean) => request<unknown>("POST", `/approvals/${approvalId}`, { approve }),
+  runs: (id: string) => request<RunSummary[]>("GET", `/conversations/${id}/runs`),
+  run: (runId: string) => request<RunDetail>("GET", `/runs/${runId}`),
+  cancel: (id: string) => request<unknown>("POST", `/conversations/${id}/cancel`),
+  memoryList: (q?: string) => request<MemoryEntry[]>("GET", `/memory${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  memorySet: (key: string, value: string, tags: string[]) => request<MemoryEntry>("POST", "/memory", { key, value, tags }),
+  memoryDelete: (key: string) => request<void>("DELETE", `/memory/${encodeURIComponent(key)}`),
+};
+
+/** Split an SSE buffer into complete events plus the unfinished remainder. */
+export function parseSSE(buffer: string): { events: ChatEvent[]; rest: string } {
+  const parts = buffer.replace(/\r\n/g, "\n").split("\n\n");
+  const rest = parts.pop() ?? "";
+  const events: ChatEvent[] = [];
+  for (const part of parts) {
+    for (const line of part.split("\n")) {
+      if (!line.startsWith("data: ")) continue;
+      try { events.push(JSON.parse(line.slice(6)) as ChatEvent); } catch { /* ignore malformed event */ }
+    }
+  }
+  return { events, rest };
+}
+
+export async function streamChat(
+  id: string, body: { content: string; model?: string | null; think?: boolean | null },
+  onEvent: (e: ChatEvent) => void, signal: AbortSignal, agent = false,
+): Promise<void> {
+  let resp: Response;
+  try {
+    resp = await fetch(`/conversations/${id}/${agent ? "agent" : "chat"}`, {
+      method: "POST", signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))),
+    });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new ApiError("Cannot reach the Zayona backend. Is it running? (zayona start)");
+  }
+  if (!resp.ok || !resp.body) throw new ApiError(await detail(resp));
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const { events, rest } = parseSSE(buf);
+    buf = rest;
+    events.forEach(onEvent);
+  }
+}

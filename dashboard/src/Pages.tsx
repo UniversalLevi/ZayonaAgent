@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type Health, type ModelsInfo, type ToolInfo } from "./api";
+import { api, ApiError, type Health, type ModelsInfo, type ProjectList, type ToolInfo } from "./api";
 import { formatSize, formatUptime } from "./route";
 
 function usePoll<T>(fn: () => Promise<T>, ms: number) {
@@ -82,6 +82,37 @@ export function ToolsPage() {
           <span className={`ml-2 rounded px-1.5 py-0.5 text-xs ${t.requires_approval ? "bg-amber-400/15 text-amber-300" : "bg-emerald-400/15 text-emerald-300"}`}>{t.category}{t.requires_approval ? " · asks first" : ""}</span>
         </Row>
       ))}</Card>}
+    </Page>
+  );
+}
+
+export function ProjectsPage() {
+  const { data, error, refresh } = usePoll<ProjectList>(api.projects, 0);
+  const [path, setPath] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const act = async (fn: () => Promise<unknown>) => {
+    setMsg(null);
+    try { await fn(); setPath(""); } catch (e) { setMsg(e instanceof ApiError ? e.message : "Failed."); }
+    void refresh();
+  };
+  return (
+    <Page title="Projects">
+      <p className="mb-4 text-sm text-muted">The folder the agent's file and developer tools work in. Only you can change this; the model cannot. Changes are backed up in <code>.zayona-backups</code> inside the project.</p>
+      {error && <Err text={error} />}
+      {data && <Card>{data.projects.map((p) => (
+        <Row key={p.name} k={p.name}>
+          <span className="break-all font-mono text-xs">{p.path}</span>
+          {p.active ? <span className="ml-2 rounded bg-accent/15 px-1.5 py-0.5 text-xs text-accent">active</span>
+            : <button onClick={() => void act(() => api.useProject(p.name))} className="ml-2 rounded border border-line px-1.5 py-0.5 text-xs hover:bg-raised">Use</button>}
+          {p.name !== "default" && <button onClick={() => { if (window.confirm(`Forget project "${p.name}"? Its folder is not touched.`)) void act(() => api.removeProject(p.name)); }} className="ml-1 rounded px-1.5 py-0.5 text-xs text-muted hover:text-red-300">Remove</button>}
+        </Row>
+      ))}</Card>}
+      <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (path.trim()) void act(() => api.addProject(path.trim())); }}>
+        <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="Folder path, e.g. C:\\Users\\you\\code\\my-repo" aria-label="Project folder"
+          className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+        <button className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-bg disabled:opacity-40" disabled={!path.trim()}>Add</button>
+      </form>
+      {msg && <p role="alert" className="mt-3 text-sm text-red-300">{msg}</p>}
     </Page>
   );
 }

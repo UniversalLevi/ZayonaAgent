@@ -64,3 +64,15 @@ Turn on **Tools** in the dashboard, or run `zayona chat --agent` (`/agent on|off
 - Overwritten files are kept in `workspace/.zayona-backups/`.
 - Every task is recorded: `zayona runs <conversation id>` lists them, `zayona runs <run id>` shows each step. The dashboard has a History button.
 - Limits (env vars): `ZAYONA_AGENT_MAX_STEPS` (8), `ZAYONA_AGENT_TOOL_TIMEOUT_S` (30), `ZAYONA_AGENT_OUTPUT_LIMIT` (4000), `ZAYONA_APPROVAL_TIMEOUT_S` (120).
+
+## Developer agent (Phase 7)
+
+Point the agent at a project: `zayona projects add C:\path\to\repo` (also in the dashboard under Projects), then chat with `--agent`.
+Extra tools: `project_overview`, `search_files`, `find_files`, `edit_file`, `delete_file`, `git_status`, `git_diff`, `git_log`,
+`run_tests`, `run_command`, `list_backups`, `restore_file`.
+
+- Every edit shows a diff and waits for approval. Every command shows the exact command line and waits for approval.
+- Every changed or deleted file is first copied to `<project>/.zayona-backups/<timestamp>/` (git-ignored automatically); `restore_file` brings it back.
+- Files that usually hold secrets (`.env`, `*.pem`, `id_rsa`, ...) and the `.git` folder are never read or written by the agent.
+- Commands run without a shell, with API keys/tokens stripped from the environment, in the project folder, with a time limit (`ZAYONA_COMMAND_TIMEOUT_S`, default 120 s) and an output cap. Shells, deletion, system and network tools, and `git push/pull/fetch/clone/remote` are blocked outright.
+- Agent runs use a larger context window (`ZAYONA_AGENT_NUM_CTX`, default 8192); the first agent message after plain chat reloads the model once.

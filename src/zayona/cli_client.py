@@ -102,6 +102,18 @@ class ApiClient:
     def run(self, run_id: str) -> dict:
         return self._request("GET", f"/runs/{run_id}")
 
+    def projects(self) -> dict:
+        return self._request("GET", "/projects")
+
+    def add_project(self, path: str, name: str | None, use: bool) -> dict:
+        return self._request("POST", "/projects", json={"path": path, "name": name, "use": use})
+
+    def use_project(self, name: str) -> dict:
+        return self._request("POST", f"/projects/{name}/use")
+
+    def remove_project(self, name: str) -> dict:
+        return self._request("DELETE", f"/projects/{name}")
+
     def shutdown(self, token: str) -> None:
         self._request("POST", "/admin/shutdown", headers={"X-Zayona-Token": token})
 

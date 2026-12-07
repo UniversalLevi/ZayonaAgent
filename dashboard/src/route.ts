@@ -1,10 +1,10 @@
-export type Route = { page: "chat"; id: string | null } | { page: "models" | "status" | "settings" | "tools" };
+export type Route = { page: "chat"; id: string | null } | { page: "models" | "status" | "settings" | "tools" | "projects" };
 
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#\/?/, "").split("?")[0];
   const [first, second] = path.split("/");
   if (first === "c" && second) return { page: "chat", id: decodeURIComponent(second) };
-  if (first === "models" || first === "status" || first === "settings" || first === "tools") return { page: first };
+  if (first === "models" || first === "status" || first === "settings" || first === "tools" || first === "projects") return { page: first };
   return { page: "chat", id: null };
 }
 

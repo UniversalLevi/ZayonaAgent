@@ -32,7 +32,7 @@ def wait_up(port: int, seconds: float = 10) -> None:
     deadline = time.time() + seconds
     while time.time() < deadline:
         try:
-            if httpx.get(f"http://127.0.0.1:{port}/health", timeout=1).status_code == 200:
+            if httpx.get(f"http://127.0.0.1:{port}/ping", timeout=2).status_code == 200:
                 return
         except httpx.HTTPError:
             time.sleep(0.1)
@@ -488,3 +488,20 @@ def test_agent_commands_toggle_mode_and_list_tools():
     session.handle_command("/tools")
     out = buf.getvalue()
     assert "Usage: /agent on|off" in out and "write_file" in out and "yes" in out
+
+
+def test_projects_commands(backend, tmp_path, monkeypatch):
+    port, data = backend.port, backend.data
+    monkeypatch.setenv("ZAYONA_PORT", str(port))
+    monkeypatch.setenv("ZAYONA_DATA_DIR", str(data))
+    monkeypatch.setenv("COLUMNS", "200")
+    repo = tmp_path / "my-repo"
+    repo.mkdir()
+    r = runner.invoke(app, ["projects", "add", str(repo)])
+    assert r.exit_code == 0 and "my-repo" in r.output
+    r = runner.invoke(app, ["projects"])
+    assert "default" in r.output and "*" in r.output
+    assert runner.invoke(app, ["projects", "use", "default"]).exit_code == 0
+    r = runner.invoke(app, ["projects", "use", "ghost"])
+    assert r.exit_code == 1 and "No project named" in r.output
+    assert runner.invoke(app, ["projects", "remove", "my-repo"]).exit_code == 0 and repo.exists()

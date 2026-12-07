@@ -218,7 +218,9 @@ function ApprovalCard({ a, onAnswer }: { a: Approval; onAnswer: (approve: boolea
     <div role="alertdialog" aria-label="Approval needed" className="rounded-xl border border-amber-400/50 bg-amber-400/10 p-4 text-sm">
       <p className="font-medium text-amber-200">The agent wants to: {a.summary}</p>
       <p className="mt-1 text-xs text-muted">Permission: {a.category} · it is denied automatically after {a.timeout_s} s</p>
-      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-bg p-2 text-xs">{JSON.stringify(a.arguments, null, 2)}</pre>
+      {a.preview
+        ? <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-bg p-2 text-xs">{a.preview.split("\n").map((l, i) => <div key={i} className={l.startsWith("+") ? "text-emerald-300" : l.startsWith("-") ? "text-red-300" : "text-muted"}>{l || " "}</div>)}</pre>
+        : <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-bg p-2 text-xs">{JSON.stringify(a.arguments, null, 2)}</pre>}
       <div className="mt-3 flex gap-2">
         <button ref={ref} onClick={() => onAnswer(true)} className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-bg">Approve</button>
         <button onClick={() => onAnswer(false)} className="rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-raised">Deny</button>

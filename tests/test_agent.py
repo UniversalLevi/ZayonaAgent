@@ -88,10 +88,9 @@ def conv():
 
 def test_registry_discovery_and_schemas():
     reg = default_registry()
-    assert reg.names() == ["calculate", "get_current_time", "list_files", "read_file", "write_file"]
-    assert {t.name: t.requires_approval for t in reg.all()} == {
-        "calculate": False, "get_current_time": False, "list_files": False, "read_file": False, "write_file": True,
-    }
+    asks = {t.name for t in reg.all() if t.requires_approval}
+    assert asks == {"write_file", "edit_file", "delete_file", "restore_file", "run_tests", "run_command"}
+    assert {"calculate", "read_file", "search_files", "git_diff", "project_overview"} <= set(reg.names())
     assert all(s["type"] == "function" and s["function"]["parameters"]["type"] == "object" for s in reg.schemas())
 
 
@@ -161,7 +160,7 @@ async def test_write_file_keeps_a_backup_of_the_old_version(tmp_path):
     await run_tool("write_file", ws, path="a.txt", content="one")
     msg = await run_tool("write_file", ws, path="a.txt", content="two")
     assert (ws / "a.txt").read_text() == "two" and "Previous version saved" in msg
-    assert [p.read_text() for p in (ws / ".zayona-backups").iterdir()] == ["one"]
+    assert [p.read_text() for p in (ws / ".zayona-backups").glob("*/a.txt")] == ["one"]
     with pytest.raises(ToolError, match="reserved"):
         await run_tool("write_file", ws, path=".zayona-backups/x", content="y")
 
