@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type Health, type ModelsInfo, type ProjectList, type ToolInfo } from "./api";
+import {
+  api, ApiError, type Health, type MemoryEntry, type ModelsInfo, type ProjectList, type ToolInfo,
+  type Skill, type ScheduledTask, type Notification,
+} from "./api";
 import { formatSize, formatUptime } from "./route";
 
 function usePoll<T>(fn: () => Promise<T>, ms: number) {
@@ -113,6 +116,254 @@ export function ProjectsPage() {
         <button className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-bg disabled:opacity-40" disabled={!path.trim()}>Add</button>
       </form>
       {msg && <p role="alert" className="mt-3 text-sm text-red-300">{msg}</p>}
+    </Page>
+  );
+}
+
+export function MemoryPage() {
+  const [entries, setEntries] = useState<MemoryEntry[]>([]);
+  const [q, setQ] = useState("");
+  const [key, setKey] = useState("");
+  const [value, setValue] = useState("");
+  const [tags, setTags] = useState("");
+  const [msg, setMsg] = useState("");
+
+  const load = useCallback((search?: string) => {
+    api.memoryList(search || "").then(setEntries).catch(() => setEntries([]));
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  function act(p: Promise<unknown>, ok: string) {
+    p.then(() => { setMsg(ok); load(q); }).catch((e: unknown) => setMsg(e instanceof ApiError ? e.message : String(e)));
+  }
+
+  return (
+    <Page title="Memory">
+      <p className="mb-4 text-sm text-muted">Facts and preferences the agent has stored. Each entry is injected into the system prompt so the model can recall it automatically.</p>
+      <div className="mb-3 flex gap-2">
+        <input value={q} onChange={(e) => { setQ(e.target.value); load(e.target.value); }}
+          placeholder="Search…" aria-label="Search memories"
+          className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+      </div>
+      {entries.length === 0 && <p className="text-sm text-muted">No memories stored yet.</p>}
+      {entries.length > 0 && (
+        <div className="rounded-lg border border-line divide-y divide-line">
+          {entries.map((e) => (
+            <div key={e.key} className="flex items-start gap-3 px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-xs text-accent">{e.key}</span>
+                  {e.tags.map((t) => <span key={t} className="rounded bg-raised px-1 py-0.5 text-xs text-muted">{t}</span>)}
+                </div>
+                <p className="mt-0.5 break-words text-sm">{e.value}</p>
+              </div>
+              <button onClick={() => { if (window.confirm(`Delete memory "${e.key}"?`)) act(api.memoryDelete(e.key), "Deleted."); }}
+                className="shrink-0 rounded px-2 py-1 text-xs text-muted hover:text-red-300">✕</button>
+            </div>
+          ))}
+        </div>
+      )}
+      <form className="mt-4 grid gap-2" onSubmit={(e) => {
+        e.preventDefault();
+        if (key.trim() && value.trim()) {
+          act(api.memorySet(key.trim(), value.trim(), tags.split(",").map((t) => t.trim()).filter(Boolean)), "Saved.");
+          setKey(""); setValue(""); setTags("");
+        }
+      }}>
+        <div className="flex gap-2">
+          <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="Key (e.g. user_name)" aria-label="Memory key"
+            className="w-48 shrink-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+          <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Value" aria-label="Memory value"
+            className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+        </div>
+        <div className="flex gap-2">
+          <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="Tags (comma-separated, optional)" aria-label="Tags"
+            className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+          <button className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-bg disabled:opacity-40" disabled={!key.trim() || !value.trim()}>Save</button>
+        </div>
+      </form>
+      {msg && <p role="alert" className="mt-2 text-sm">{msg}</p>}
+    </Page>
+  );
+}
+
+export function SkillsPage() {
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [msg, setMsg] = useState("");
+
+  const load = useCallback(() => {
+    api.skills().then(setSkills).catch(() => setSkills([]));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  function act(p: Promise<unknown>, ok: string) {
+    p.then(() => { setMsg(ok); load(); }).catch((e: unknown) => setMsg(e instanceof ApiError ? e.message : String(e)));
+  }
+
+  return (
+    <Page title="Skills">
+      <p className="mb-4 text-sm text-muted">Reusable prompt templates. Ask the agent to "use skill &lt;name&gt;" or set a scheduled task to run one.</p>
+      {skills.length === 0 && <p className="text-sm text-muted">No skills saved yet.</p>}
+      {skills.length > 0 && (
+        <div className="rounded-lg border border-line divide-y divide-line">
+          {skills.map((s) => (
+            <div key={s.id} className="flex items-start gap-3 px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-xs text-accent">{s.name}</span>
+                  {s.description && <span className="text-xs text-muted">{s.description}</span>}
+                </div>
+                <p className="mt-0.5 break-words text-sm text-muted">{s.prompt}</p>
+              </div>
+              <button onClick={() => { if (window.confirm(`Delete skill "${s.name}"?`)) act(api.deleteSkill(s.id), "Deleted."); }}
+                className="shrink-0 rounded px-2 py-1 text-xs text-muted hover:text-red-300">✕</button>
+            </div>
+          ))}
+        </div>
+      )}
+      <form className="mt-4 grid gap-2" onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim() && prompt.trim()) {
+          act(api.createSkill({ name: name.trim(), prompt: prompt.trim(), description: description.trim() }), "Saved.");
+          setName(""); setDescription(""); setPrompt("");
+        }
+      }}>
+        <div className="flex gap-2">
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name (e.g. daily-standup)" aria-label="Skill name"
+            className="w-56 shrink-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+          <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Description (optional)" aria-label="Skill description"
+            className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+        </div>
+        <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Instructions the agent should follow when this skill is loaded"
+          aria-label="Skill prompt" rows={3}
+          className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+        <button className="w-fit rounded-lg bg-accent px-3 py-2 text-sm font-medium text-bg disabled:opacity-40" disabled={!name.trim() || !prompt.trim()}>Save</button>
+      </form>
+      {msg && <p role="alert" className="mt-2 text-sm">{msg}</p>}
+    </Page>
+  );
+}
+
+export function TasksPage() {
+  const [tasks, setTasks] = useState<ScheduledTask[]>([]);
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [name, setName] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [scheduleType, setScheduleType] = useState<"interval" | "daily">("interval");
+  const [intervalS, setIntervalS] = useState("3600");
+  const [timeOfDay, setTimeOfDay] = useState("09:00");
+  const [msg, setMsg] = useState("");
+
+  const load = useCallback(() => {
+    api.tasks().then(setTasks).catch(() => setTasks([]));
+    api.skills().then(setSkills).catch(() => setSkills([]));
+  }, []);
+  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]);
+
+  function act(p: Promise<unknown>, ok: string) {
+    p.then(() => { setMsg(ok); load(); }).catch((e: unknown) => setMsg(e instanceof ApiError ? e.message : String(e)));
+  }
+
+  return (
+    <Page title="Scheduled tasks">
+      <p className="mb-4 text-sm text-muted">Fire an agent prompt automatically. A scheduled run has no one to approve its actions, so write-tools and commands are auto-denied — keep scheduled prompts read-only (summaries, checks, reports).</p>
+      {tasks.length === 0 && <p className="text-sm text-muted">No scheduled tasks yet.</p>}
+      {tasks.length > 0 && (
+        <div className="rounded-lg border border-line divide-y divide-line">
+          {tasks.map((t) => (
+            <div key={t.id} className="flex items-start gap-3 px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className={`inline-block h-2 w-2 rounded-full ${t.enabled ? "bg-emerald-400" : "bg-muted"}`} />
+                  <span className="font-mono text-xs text-accent">{t.name}</span>
+                  <span className="text-xs text-muted">
+                    {t.schedule_type === "interval" ? `every ${t.interval_s}s` : t.schedule_type === "daily" ? `daily at ${t.time_of_day}` : `once at ${t.run_at}`}
+                  </span>
+                  {t.last_status && <span className={`rounded px-1.5 py-0.5 text-xs ${t.last_status === "completed" ? "bg-emerald-400/15 text-emerald-300" : "bg-red-400/15 text-red-300"}`}>{t.last_status}</span>}
+                </div>
+                <p className="mt-0.5 break-words text-sm text-muted">{t.prompt}</p>
+                {t.last_result && <p className="mt-0.5 break-words text-xs text-muted">Last: {t.last_result}</p>}
+              </div>
+              <div className="flex shrink-0 gap-1">
+                <button onClick={() => act(api.updateTask(t.id, { enabled: !t.enabled }), t.enabled ? "Disabled." : "Enabled.")}
+                  className="rounded px-2 py-1 text-xs text-muted hover:text-accent">{t.enabled ? "Pause" : "Resume"}</button>
+                <button onClick={() => { if (window.confirm(`Delete task "${t.name}"?`)) act(api.deleteTask(t.id), "Deleted."); }}
+                  className="rounded px-2 py-1 text-xs text-muted hover:text-red-300">✕</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <form className="mt-4 grid gap-2" onSubmit={(e) => {
+        e.preventDefault();
+        if (!name.trim() || !prompt.trim()) return;
+        act(api.createTask({
+          name: name.trim(), prompt: prompt.trim(), schedule_type: scheduleType,
+          interval_s: scheduleType === "interval" ? Number(intervalS) || 3600 : null,
+          time_of_day: scheduleType === "daily" ? timeOfDay : null,
+        }), "Scheduled.");
+        setName(""); setPrompt("");
+      }}>
+        <div className="flex gap-2">
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Task name"
+            className="w-48 shrink-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+          <select value={scheduleType} onChange={(e) => setScheduleType(e.target.value as "interval" | "daily")} aria-label="Schedule type"
+            className="rounded-lg border border-line bg-panel px-3 py-2 text-sm">
+            <option value="interval">Every N seconds</option>
+            <option value="daily">Daily at</option>
+          </select>
+          {scheduleType === "interval"
+            ? <input value={intervalS} onChange={(e) => setIntervalS(e.target.value)} placeholder="3600" aria-label="Interval seconds" type="number"
+                className="w-28 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+            : <input value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value)} placeholder="09:00" aria-label="Time of day" type="time"
+                className="w-32 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />}
+        </div>
+        <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="What should the agent do? (read-only prompts work best)"
+          aria-label="Task prompt" rows={2}
+          className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+        {skills.length > 0 && <p className="text-xs text-muted">Tip: load a skill by naming it in the prompt, e.g. "Use skill {skills[0].name}."</p>}
+        <button className="w-fit rounded-lg bg-accent px-3 py-2 text-sm font-medium text-bg disabled:opacity-40" disabled={!name.trim() || !prompt.trim()}>Schedule</button>
+      </form>
+      {msg && <p role="alert" className="mt-2 text-sm">{msg}</p>}
+    </Page>
+  );
+}
+
+export function NotificationsPage() {
+  const [notes, setNotes] = useState<Notification[]>([]);
+
+  const load = useCallback(() => {
+    api.notifications().then(setNotes).catch(() => setNotes([]));
+  }, []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, [load]);
+  useEffect(() => { void api.markAllNotificationsRead(); }, []);
+
+  return (
+    <Page title="Notifications">
+      <p className="mb-4 text-sm text-muted">Results from scheduled tasks and other background events.</p>
+      {notes.length === 0 && <p className="text-sm text-muted">No notifications yet.</p>}
+      {notes.length > 0 && (
+        <div className="rounded-lg border border-line divide-y divide-line">
+          {notes.map((n) => (
+            <div key={n.id} className="px-3 py-2">
+              <div className="flex items-center gap-2">
+                <span className={`rounded px-1.5 py-0.5 text-xs ${n.kind === "task_error" ? "bg-red-400/15 text-red-300" : "bg-emerald-400/15 text-emerald-300"}`}>{n.kind}</span>
+                <span className="text-sm font-medium">{n.title}</span>
+                <span className="ml-auto text-xs text-muted">{new Date(n.created_at).toLocaleString()}</span>
+              </div>
+              {n.body && <p className="mt-0.5 break-words text-sm text-muted">{n.body}</p>}
+            </div>
+          ))}
+        </div>
+      )}
     </Page>
   );
 }

@@ -15,10 +15,16 @@ from sqlalchemy.orm import sessionmaker
 from . import __version__
 from .agent import AgentService
 from .api_agent import router as agent_router
+from .api_memory import router as memory_router
 from .api_chat import router as chat_router
 from .api_projects import router as projects_router
+from .api_skills import router as skills_router
 from .projects import ProjectManager
-from .tools import default_registry
+from .browser import BrowserManager, playwright_available
+from .memory import MemoryStore
+from .skills import SkillStore
+from .scheduler import Scheduler, TaskStore
+from .tools import add_browser_tools, add_memory_tools, add_skill_tools, default_registry
 from .api_conversations import router as conversations_router
 from .chat import BusyError, ChatService
 from .context import ContextTooLargeError
@@ -69,9 +75,21 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
         app.state.chat = ChatService(settings, provider, app.state.session_factory)
         app.state.registry = default_registry()
         app.state.projects = ProjectManager(settings, app.state.session_factory)
-        app.state.agent = AgentService(settings, provider, app.state.session_factory, app.state.chat, app.state.registry, app.state.projects)
+        app.state.memory = MemoryStore(app.state.engine)
+        add_memory_tools(app.state.registry)
+        app.state.skills = SkillStore(app.state.engine)
+        add_skill_tools(app.state.registry)
+        app.state.browser = None
+        if settings.browser_enabled and playwright_available():
+            app.state.browser = BrowserManager(settings)
+            add_browser_tools(app.state.registry)
+        app.state.agent = AgentService(settings, provider, app.state.session_factory, app.state.chat, app.state.registry, app.state.projects, app.state.browser, app.state.memory)
+        app.state.agent.skills = app.state.skills
         if (n := app.state.agent.recover_interrupted()):
             log.warning("Marked %d interrupted agent run(s) as cancelled", n)
+        app.state.task_store = TaskStore(app.state.engine)
+        app.state.scheduler = Scheduler(app.state.task_store, app.state.agent, app.state.session_factory)
+        app.state.scheduler.start()
         # Shutdown token: readable only via the local filesystem, so a web page cannot stop the server.
         app.state.token = secrets.token_urlsafe(32)
         token_file = settings.data_dir / "zayona.token"
@@ -82,8 +100,11 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
         else:
             log.warning("Ollama unavailable at startup: %s", status.error)
         yield
+        await app.state.scheduler.stop()
         token_file.unlink(missing_ok=True)
         await app.state.chat.shutdown()
+        if app.state.browser is not None:
+            await app.state.browser.close()
         await provider.aclose()
         app.state.engine.dispose()
         log.info("Zayona shutting down")
@@ -94,6 +115,8 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
     app.include_router(chat_router)
     app.include_router(agent_router)
     app.include_router(projects_router)
+    app.include_router(memory_router)
+    app.include_router(skills_router)
 
     @app.exception_handler(NotFoundError)
     async def not_found_handler(_request: Request, exc: NotFoundError):

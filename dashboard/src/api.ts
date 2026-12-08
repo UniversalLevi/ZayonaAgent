@@ -23,6 +23,20 @@ export interface RunStep { idx: number; kind: string; name: string | null; argum
 export interface RunDetail extends RunSummary { steps: RunStep[] }
 
 export interface ProjectList { active: string; projects: { name: string; path: string; active: boolean; exists: boolean }[] }
+export interface MemoryEntry { key: string; value: string; tags: string[]; created_at: string; updated_at: string }
+
+export interface Skill {
+  id: string; name: string; description: string; prompt: string;
+  system_prompt: string | null; tools: string[]; created_at: string; updated_at: string;
+}
+export interface ScheduledTask {
+  id: string; name: string; prompt: string; schedule_type: "interval" | "daily" | "once";
+  skill_id: string | null; model: string | null; interval_s: number | null; time_of_day: string | null;
+  run_at: string | null; enabled: boolean; last_run_at: string | null; next_run_at: string | null;
+  last_status: string | null; last_result: string | null; run_count: number;
+  created_at: string; updated_at: string;
+}
+export interface Notification { id: number; kind: string; title: string; body: string; read: boolean; created_at: string }
 
 export class ApiError extends Error {}
 
@@ -72,6 +86,30 @@ export const api = {
   runs: (id: string) => request<RunSummary[]>("GET", `/conversations/${id}/runs`),
   run: (runId: string) => request<RunDetail>("GET", `/runs/${runId}`),
   cancel: (id: string) => request<unknown>("POST", `/conversations/${id}/cancel`),
+  memoryList: (q?: string) => request<MemoryEntry[]>("GET", `/memory${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  memorySet: (key: string, value: string, tags: string[]) => request<MemoryEntry>("POST", "/memory", { key, value, tags }),
+  memoryDelete: (key: string) => request<void>("DELETE", `/memory/${encodeURIComponent(key)}`),
+
+  skills: () => request<Skill[]>("GET", "/skills"),
+  createSkill: (body: { name: string; prompt: string; description?: string; system_prompt?: string | null; tools?: string[] }) =>
+    request<Skill>("POST", "/skills", body),
+  updateSkill: (id: string, patch: Partial<Pick<Skill, "name" | "prompt" | "description" | "system_prompt" | "tools">>) =>
+    request<Skill>("PATCH", `/skills/${id}`, patch),
+  deleteSkill: (id: string) => request<void>("DELETE", `/skills/${id}`),
+
+  tasks: () => request<ScheduledTask[]>("GET", "/tasks"),
+  createTask: (body: {
+    name: string; prompt: string; schedule_type: "interval" | "daily" | "once";
+    skill_id?: string | null; model?: string | null; interval_s?: number | null;
+    time_of_day?: string | null; run_at?: string | null; enabled?: boolean;
+  }) => request<ScheduledTask>("POST", "/tasks", body),
+  updateTask: (id: string, patch: Partial<ScheduledTask>) => request<ScheduledTask>("PATCH", `/tasks/${id}`, patch),
+  deleteTask: (id: string) => request<void>("DELETE", `/tasks/${id}`),
+
+  notifications: (unreadOnly = false) =>
+    request<Notification[]>("GET", `/notifications?unread_only=${unreadOnly}`),
+  markNotificationRead: (id: number) => request<void>("POST", `/notifications/${id}/read`),
+  markAllNotificationsRead: () => request<void>("POST", "/notifications/read-all"),
 };
 
 /** Split an SSE buffer into complete events plus the unfinished remainder. */

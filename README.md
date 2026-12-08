@@ -76,3 +76,89 @@ Extra tools: `project_overview`, `search_files`, `find_files`, `edit_file`, `del
 - Files that usually hold secrets (`.env`, `*.pem`, `id_rsa`, ...) and the `.git` folder are never read or written by the agent.
 - Commands run without a shell, with API keys/tokens stripped from the environment, in the project folder, with a time limit (`ZAYONA_COMMAND_TIMEOUT_S`, default 120 s) and an output cap. Shells, deletion, system and network tools, and `git push/pull/fetch/clone/remote` are blocked outright.
 - Agent runs use a larger context window (`ZAYONA_AGENT_NUM_CTX`, default 8192); the first agent message after plain chat reloads the model once.
+
+## Browser automation (Phase 8)
+
+Install Playwright once per machine:
+
+```powershell
+pip install playwright
+python -m playwright install chromium
+```
+
+Then start Zayona normally — if Playwright is installed the browser tools become available automatically.
+Set `ZAYONA_BROWSER_ENABLED=false` to disable them, or `ZAYONA_BROWSER_HEADLESS=true` to hide the window.
+
+Browser tools the agent can use: `browser_open`, `browser_read`, `browser_inspect`, `browser_click`,
+`browser_fill`, `browser_select`, `browser_press`, `browser_screenshot`, `browser_close`.
+
+**Safety rules (enforced — the agent cannot work around them):**
+
+- Opening a site the agent hasn't visited before always asks for your approval.
+  Visiting a second page on the same host (e.g. `/about` after `/`) is free.
+- Submitting a form, clicking a "Buy / Pay / Sign-in / Delete / Confirm" button, or pressing Enter
+  in a field always asks for your approval, with a preview of what would be submitted.
+- Password, payment and secret fields are never typed into.
+- Redirects to an unapproved host are aborted before the page loads.
+- Localhost, 127.0.0.1, and private-network addresses are blocked by default
+  (`ZAYONA_BROWSER_ALLOW_LOCAL=true` to override — only for development use).
+- Page content is labelled UNTRUSTED — prompt-injection attempts in a page cannot re-direct the agent.
+- Downloads are disabled.
+- Screenshots are saved to `data/screenshots/` (the agent cannot see images, but you can).
+- The browser closes automatically after `ZAYONA_BROWSER_IDLE_S` seconds of no use (default 300).
+
+`zayona doctor` checks whether Playwright + Chromium are installed.
+
+## Memory & Knowledge (Phase 9)
+
+The agent can store and retrieve persistent facts using `memory_store`, `memory_recall`, `memory_delete` and `memory_list` tools.
+Stored memories are automatically injected into the system prompt at the start of each agent run.
+
+```
+zayona chat --agent
+you> remember that my name is Deepa and I prefer Telugu
+# agent calls memory_store twice (each asks for approval)
+you> what's my name?
+# agent recalls it without calling any tool — it's already in the prompt
+```
+
+- Memories survive restarts — they're stored in the SQLite database.
+- Full-text search (FTS5) lets the model search by keyword, not just exact key.
+- View, search and add memories from the **Memory** tab in the dashboard.
+- Each write (`memory_store`, `memory_delete`) requires your approval, same as file writes.
+
+## Skills & scheduled tasks (Phase 10)
+
+**Skills** are named, reusable prompt templates you write once and the agent can load by name.
+
+```
+zayona skills add daily-standup "Summarize what changed in the active project since yesterday, using git_log."
+zayona skills            # list saved skills
+zayona skills show daily-standup
+zayona skills remove daily-standup
+```
+
+Ask the agent "use skill daily-standup" (or just the skill's name) and it calls the `skill_load` tool to fetch
+the instructions and follow them. `skill_list` lets it discover what's available. Manage skills from the
+**Skills** tab in the dashboard too.
+
+**Scheduled tasks** fire an agent prompt automatically — on an interval or once a day — in a brand-new conversation,
+with its own run recorded in history.
+
+```
+zayona tasks add morning-brief "Give me a one-paragraph summary of today's priorities." --daily 09:00
+zayona tasks add health-check "Run project_overview and tell me if anything looks off." --every 3600
+zayona tasks            # list scheduled tasks (enabled ones are marked *)
+zayona tasks disable morning-brief
+zayona tasks enable morning-brief
+zayona tasks remove morning-brief
+zayona notifications    # see results from scheduled runs
+```
+
+- A scheduled run has nobody to approve its actions, so write/execute/command tools are **always denied**
+  automatically after the normal approval timeout — keep scheduled prompts read-only (summaries, checks, reports).
+- Each run shows up in that conversation's history (`zayona runs <id>`) like any other agent run.
+- Every run — success or failure — adds an entry to **Notifications** (dashboard tab, or `zayona notifications`).
+- The scheduler is a lightweight background loop inside the backend (checks every 15s); it only runs while
+  `zayona start`/`zayona serve` is running.
+- Manage tasks from the **Tasks** tab in the dashboard, which also shows last run time, status and result.

@@ -117,6 +117,55 @@ class ApiClient:
     def shutdown(self, token: str) -> None:
         self._request("POST", "/admin/shutdown", headers={"X-Zayona-Token": token})
 
+    # ---- skills (Phase 10) ---------------------------------------------------------------
+
+    def skills(self) -> list[dict]:
+        return self._request("GET", "/skills")
+
+    def skill(self, skill_id: str) -> dict:
+        return self._request("GET", f"/skills/{skill_id}")
+
+    def create_skill(self, name: str, prompt: str, description: str = "",
+                      system_prompt: str | None = None, tools: list[str] | None = None) -> dict:
+        return self._request("POST", "/skills", json={
+            "name": name, "prompt": prompt, "description": description,
+            "system_prompt": system_prompt, "tools": tools or [],
+        })
+
+    def update_skill(self, skill_id: str, **fields) -> dict:
+        return self._request("PATCH", f"/skills/{skill_id}", json=fields)
+
+    def delete_skill(self, skill_id: str) -> None:
+        self._request("DELETE", f"/skills/{skill_id}")
+
+    # ---- scheduled tasks (Phase 10) --------------------------------------------------------
+
+    def tasks(self) -> list[dict]:
+        return self._request("GET", "/tasks")
+
+    def task(self, task_id: str) -> dict:
+        return self._request("GET", f"/tasks/{task_id}")
+
+    def create_task(self, **fields) -> dict:
+        return self._request("POST", "/tasks", json=fields)
+
+    def update_task(self, task_id: str, **fields) -> dict:
+        return self._request("PATCH", f"/tasks/{task_id}", json=fields)
+
+    def delete_task(self, task_id: str) -> None:
+        self._request("DELETE", f"/tasks/{task_id}")
+
+    # ---- notifications (Phase 10) ----------------------------------------------------------
+
+    def notifications(self, unread_only: bool = False, limit: int = 50) -> list[dict]:
+        return self._request("GET", "/notifications", params={"unread_only": unread_only, "limit": limit})
+
+    def mark_notification_read(self, notification_id: int) -> None:
+        self._request("POST", f"/notifications/{notification_id}/read")
+
+    def mark_all_notifications_read(self) -> None:
+        self._request("POST", "/notifications/read-all")
+
     def chat_stream(self, conversation_id: str, body: dict, agent: bool = False) -> Iterator[dict]:
         """Yield SSE events. Closing this generator drops the connection, which cancels the reply."""
         timeout = httpx.Timeout(10.0, read=150.0)

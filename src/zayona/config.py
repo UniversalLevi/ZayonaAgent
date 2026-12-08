@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     approval_timeout_s: float = Field(default=120.0, gt=0, le=3600)
     agent_num_ctx: int = Field(default=8192, ge=2048, le=32768)  # tool schemas + results need more room than plain chat
     command_timeout_s: float = Field(default=120.0, gt=0, le=1800)  # upper limit for run_command / run_tests
+    browser_enabled: bool = True  # registers the browser tools when Playwright is installed
+    browser_headless: bool = False  # visible window by default so you can watch (and stop) the agent
+    browser_allow_local: bool = False  # allow localhost/private addresses (off: protects Zayona itself and your network)
+    browser_idle_s: float = Field(default=300.0, gt=0)  # the browser closes itself after this much inactivity
     workspace_dir: Path | None = None  # the only folder file tools may touch (default: <data_dir>/workspace)
     system_prompt: str = "You are Zayona, a helpful local AI assistant. Be concise and accurate."
 
@@ -91,6 +95,10 @@ class Settings(BaseSettings):
     @property
     def workspace(self) -> Path:
         return self.workspace_dir or self.data_dir / "workspace"
+
+    @property
+    def screenshot_dir(self) -> Path:
+        return self.data_dir / "screenshots"
 
     @property
     def log_dir(self) -> Path:

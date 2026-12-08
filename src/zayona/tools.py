@@ -29,10 +29,17 @@ class Tool:
     describe: Callable[[dict], str] | None = None  # human-readable summary for approval prompts
     preview: Callable[[dict, "ToolContext"], str | None] | None = None  # e.g. a diff shown before approval
     long_running: bool = False  # uses the (longer) command timeout instead of the normal tool timeout
+    # Dynamic approval: returns {"summary":..., "preview":...} when THIS call needs approval, None when it does not.
+    gate: Callable[[dict, "ToolContext"], Awaitable[dict | None]] | None = None
 
     @property
     def requires_approval(self) -> bool:
-        return self.category != "read"
+        """Always asks (no gate). Browser tools without a gate are safe once a page is open (reading, filling text)."""
+        return self.category in ("write", "execute", "external")
+
+    @property
+    def asks(self) -> str:
+        return "sometimes" if self.gate else "always" if self.requires_approval else "never"
 
     def schema(self) -> dict:  # the shape Ollama / OpenAI-style providers expect
         return {"type": "function", "function": {"name": self.name, "description": self.description, "parameters": self.parameters}}
@@ -40,7 +47,7 @@ class Tool:
     def public(self) -> dict:
         return {
             "name": self.name, "description": self.description, "parameters": self.parameters,
-            "category": self.category, "requires_approval": self.requires_approval,
+            "category": self.category, "requires_approval": self.requires_approval, "asks": self.asks,
         }
 
 
@@ -49,6 +56,9 @@ class ToolContext:
     workspace: Path
     max_output: int = 4000
     command_timeout: float = 120.0
+    browser: object | None = None  # BrowserManager, when browser automation is available
+    memory: object | None = None  # MemoryStore, always available when DB is ready
+    skills: object | None = None  # SkillStore, always available when DB is ready
 
 
 _TYPES: dict[str, tuple[type, ...]] = {
@@ -158,9 +168,10 @@ def backup_file(ctx: ToolContext, target: Path) -> str:
 def make_diff(path: str, before: str | None, after: str, limit: int = 3000) -> str:
     import difflib
 
-    a = [] if before is None else before.replace("\r\n", "\n").splitlines(keepends=True)
-    b = after.replace("\r\n", "\n").splitlines(keepends=True)
-    diff = "".join(difflib.unified_diff(a, b, "(new file)" if before is None else f"a/{path}", f"b/{path}", n=2))
+    a = [] if before is None else before.replace("\r\n", "\n").split("\n")
+    b = after.replace("\r\n", "\n").split("\n")
+    lines = difflib.unified_diff(a, b, "(new file)" if before is None else f"a/{path}", f"b/{path}", n=2, lineterm="")
+    diff = "\n".join(lines)
     return diff if len(diff) <= limit else diff[:limit] + "\n...[diff truncated]"
 
 
@@ -293,3 +304,22 @@ def default_registry() -> ToolRegistry:
     for t in builtin_tools() + dev_tools():
         reg.register(t)
     return reg
+
+
+def add_browser_tools(reg: ToolRegistry) -> None:
+    from .browsertools import browser_tools
+
+    for t in browser_tools():
+        reg.register(t)
+
+
+def add_memory_tools(reg: ToolRegistry) -> None:
+    from .memorytools import memory_tools
+
+    for t in memory_tools():
+        reg.register(t)
+
+
+def add_skill_tools(reg: ToolRegistry) -> None:
+    from .skilltools import add_skill_tools as _add
+    _add(reg)

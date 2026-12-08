@@ -55,10 +55,13 @@ class _Pending:
 class AgentService:
     def __init__(
         self, settings: Settings, provider: ModelProvider, session_factory: sessionmaker[Session],
-        chat: ChatService, registry: ToolRegistry, projects=None,
+        chat: ChatService, registry: ToolRegistry, projects=None, browser=None, memory=None,
     ):
         self.settings, self.provider, self._sf, self.chat, self.registry = settings, provider, session_factory, chat, registry
         self.projects = projects
+        self.browser = browser
+        self.memory = memory
+        self.skills = None  # set by app.py after SkillStore is created
         self._pending: dict[str, _Pending] = {}
 
     # -- approvals -----------------------------------------------------------------------------
@@ -192,8 +195,13 @@ class AgentService:
         turn_text: list[str] = []
         tools = self.registry.schemas()
         project, root = self.projects.active() if self.projects else ("default", s.workspace)
-        ctx = ToolContext(root, s.agent_output_limit, s.command_timeout_s)
+        ctx = ToolContext(root, s.agent_output_limit, s.command_timeout_s, browser=self.browser, memory=self.memory, skills=getattr(self, "skills", None))
         options = replace(g.options, num_ctx=max(g.options.num_ctx, s.agent_num_ctx))
+        # Build system prompt with memory context injected
+        mem_snippet = self.memory.context_snippet() if self.memory else ""
+        system = s.system_prompt + AGENT_PROMPT + f"\nActive project: {project}."
+        if mem_snippet:
+            system += f"\n\n{mem_snippet}"
         try:
             root.mkdir(parents=True, exist_ok=True)
             with self._sf() as session:
@@ -207,7 +215,7 @@ class AgentService:
             reserve = estimate_tokens(json.dumps(tools)) + 300
             try:
                 base, dropped = build_context(
-                    history, s.system_prompt + AGENT_PROMPT + f"\nActive project: {project}.", options.num_ctx - reserve, options.max_tokens
+                    history, system, options.num_ctx - reserve, options.max_tokens
                 )
             except ContextTooLargeError as e:
                 status, err, saved = "failed", str(e), True
@@ -304,7 +312,7 @@ class AgentService:
                     result, tstatus, approval, started = "", "ok", None, time.monotonic()
                     tool = self.registry.get(name)
                     key = name + json.dumps(args, sort_keys=True, default=str)
-                    needs = bool(tool and tool.requires_approval)
+                    needs = bool(tool and tool.requires_approval and not tool.gate)
                     yield {"type": "tool_call", "call_id": call_id, "name": name, "arguments": args, "needs_approval": needs,
                            "category": tool.category if tool else None}
                     try:
@@ -315,11 +323,32 @@ class AgentService:
                         seen[key] = seen.get(key, 0) + 1
                         if seen[key] > MAX_IDENTICAL_CALLS:
                             raise ToolError("You already made this exact call. Use the earlier result or try something different.")
+                        info = None
+                        if tool.gate:  # per-call decision (e.g. opening a new website, submitting a form)
+                            state, gtask = await self._guard(active, tool.gate(clean, ctx), s.agent_tool_timeout_s)
+                            if state == "cancelled":
+                                raise _Cancelled
+                            if state == "timeout":
+                                raise ToolError("Checking the page timed out.")
+                            gexc = gtask.exception()
+                            if isinstance(gexc, ToolError):
+                                tstatus = "error"
+                                raise gexc
+                            if gexc is not None:
+                                log.error("Tool gate %s crashed", name, exc_info=gexc)
+                                tstatus = "error"
+                                raise ToolError("The tool failed unexpectedly.")
+                            info = gtask.result()
+                            needs = info is not None
+                            tstatus = "invalid"
                         if needs:
                             aid = str(uuid.uuid4())
                             fut = asyncio.get_running_loop().create_future()
-                            summary = tool.describe(clean) if tool.describe else f"Run {name}"
-                            preview = tool.preview(clean, ctx) if tool.preview else None
+                            if info:
+                                summary, preview = info["summary"], info.get("preview")
+                            else:
+                                summary = tool.describe(clean) if tool.describe else f"Run {name}"
+                                preview = tool.preview(clean, ctx) if tool.preview else None
                             self._pending[aid] = _Pending(fut, {
                                 "conversation_id": g.conversation_id, "run_id": run_id, "tool": name, "arguments": clean,
                                 "category": tool.category, "summary": summary, "preview": preview,

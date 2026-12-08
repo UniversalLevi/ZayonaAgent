@@ -202,6 +202,168 @@ def projects_remove(name: str = typer.Argument(...)):
     _print_projects(ApiClient(load_settings()).remove_project(name))
 
 
+skills_app = typer.Typer(help="Reusable prompt templates the agent can load by name.", invoke_without_command=True)
+app.add_typer(skills_app, name="skills")
+
+
+def _print_skills(skills: list[dict]) -> None:
+    table = _table("Name", "Description", "Tools")
+    for sk in skills:
+        table.add_row(sk["name"], sk["description"] or "-", ", ".join(sk["tools"]) or "(all)")
+    console.print(table)
+
+
+@skills_app.callback()
+@cli_command
+def skills_list(ctx: typer.Context):
+    """List saved skills."""
+    if ctx.invoked_subcommand is None:
+        _print_skills(ApiClient(load_settings()).skills())
+
+
+@skills_app.command("add")
+@cli_command
+def skills_add(
+    name: str = typer.Argument(..., help="Short, unique name."),
+    prompt: str = typer.Argument(..., help="The instructions this skill gives the agent."),
+    description: str = typer.Option("", "--description", "-d"),
+):
+    """Save a new skill."""
+    api = ApiClient(load_settings())
+    sk = api.create_skill(name, prompt, description)
+    console.print(f"Saved skill '{sk['name']}' ({sk['id'][:8]}).")
+
+
+@skills_app.command("show")
+@cli_command
+def skills_show(name: str = typer.Argument(...)):
+    """Show one skill's full prompt."""
+    api = ApiClient(load_settings())
+    matches = [s for s in api.skills() if s["name"] == name or s["id"].startswith(name)]
+    if not matches:
+        raise CliError(f"No skill named or starting with '{name}'.")
+    sk = matches[0]
+    console.print(f"[bold]{sk['name']}[/bold]  {sk['description']}")
+    console.print(sk["prompt"])
+    if sk["tools"]:
+        console.print(f"[dim]Allowed tools: {', '.join(sk['tools'])}[/dim]")
+
+
+@skills_app.command("remove")
+@cli_command
+def skills_remove(name: str = typer.Argument(...)):
+    """Delete a saved skill."""
+    api = ApiClient(load_settings())
+    matches = [s for s in api.skills() if s["name"] == name or s["id"].startswith(name)]
+    if not matches:
+        raise CliError(f"No skill named or starting with '{name}'.")
+    api.delete_skill(matches[0]["id"])
+    console.print(f"Removed skill '{matches[0]['name']}'.")
+
+
+tasks_app = typer.Typer(help="Scheduled agent tasks (run on an interval, daily, or once).", invoke_without_command=True)
+app.add_typer(tasks_app, name="tasks")
+
+
+def _print_tasks(tasks: list[dict]) -> None:
+    table = _table("", "Name", "Schedule", "Next run", "Last status")
+    for t in tasks:
+        if t["schedule_type"] == "interval":
+            sched = f"every {t['interval_s']}s"
+        elif t["schedule_type"] == "daily":
+            sched = f"daily at {t['time_of_day']}"
+        else:
+            sched = f"once at {t['run_at']}"
+        table.add_row(
+            "*" if t["enabled"] else "",
+            t["name"], sched,
+            local_time(t["next_run_at"]) if t["next_run_at"] else "-",
+            t["last_status"] or "-",
+        )
+    console.print(table)
+
+
+@tasks_app.callback()
+@cli_command
+def tasks_list(ctx: typer.Context):
+    """List scheduled tasks (enabled ones are marked *)."""
+    if ctx.invoked_subcommand is None:
+        _print_tasks(ApiClient(load_settings()).tasks())
+
+
+@tasks_app.command("add")
+@cli_command
+def tasks_add(
+    name: str = typer.Argument(..., help="Short name for this task."),
+    prompt: str = typer.Argument(..., help="What to ask the agent to do."),
+    every: int | None = typer.Option(None, "--every", help="Run every N seconds."),
+    daily: str | None = typer.Option(None, "--daily", help="Run once a day at HH:MM (24h, local time is converted to UTC by the backend)."),
+    model: str | None = typer.Option(None, "--model"),
+):
+    """Create a scheduled task. Use exactly one of --every or --daily."""
+    if bool(every) == bool(daily):
+        raise CliError("Specify exactly one of --every SECONDS or --daily HH:MM.")
+    schedule_type = "interval" if every else "daily"
+    api = ApiClient(load_settings())
+    t = api.create_task(
+        name=name, prompt=prompt, schedule_type=schedule_type,
+        interval_s=every, time_of_day=daily, model=model,
+    )
+    console.print(f"Scheduled '{t['name']}' ({schedule_type}).")
+
+
+@tasks_app.command("enable")
+@cli_command
+def tasks_enable(name: str = typer.Argument(...)):
+    """Turn a scheduled task back on."""
+    api = ApiClient(load_settings())
+    matches = [t for t in api.tasks() if t["name"] == name or t["id"].startswith(name)]
+    if not matches:
+        raise CliError(f"No task named or starting with '{name}'.")
+    api.update_task(matches[0]["id"], enabled=True)
+    console.print(f"Enabled '{matches[0]['name']}'.")
+
+
+@tasks_app.command("disable")
+@cli_command
+def tasks_disable(name: str = typer.Argument(...)):
+    """Pause a scheduled task without deleting it."""
+    api = ApiClient(load_settings())
+    matches = [t for t in api.tasks() if t["name"] == name or t["id"].startswith(name)]
+    if not matches:
+        raise CliError(f"No task named or starting with '{name}'.")
+    api.update_task(matches[0]["id"], enabled=False)
+    console.print(f"Disabled '{matches[0]['name']}'.")
+
+
+@tasks_app.command("remove")
+@cli_command
+def tasks_remove(name: str = typer.Argument(...)):
+    """Delete a scheduled task."""
+    api = ApiClient(load_settings())
+    matches = [t for t in api.tasks() if t["name"] == name or t["id"].startswith(name)]
+    if not matches:
+        raise CliError(f"No task named or starting with '{name}'.")
+    api.delete_task(matches[0]["id"])
+    console.print(f"Removed '{matches[0]['name']}'.")
+
+
+@app.command()
+@cli_command
+def notifications(unread: bool = typer.Option(False, "--unread", help="Only show unread notifications.")):
+    """Show recent notifications (e.g. results from scheduled tasks)."""
+    api = ApiClient(load_settings())
+    notes = api.notifications(unread_only=unread)
+    if not notes:
+        console.print("[dim]No notifications.[/dim]")
+        return
+    table = _table("", "When", "Title", "Body")
+    for n in notes:
+        table.add_row("" if n["read"] else "*", local_time(n["created_at"]), n["title"], n["body"][:80])
+    console.print(table)
+    api.mark_all_notifications_read()
+
+
 @app.command()
 @cli_command
 def tools():

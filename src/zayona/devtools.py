@@ -51,10 +51,10 @@ def _kill_tree(proc: asyncio.subprocess.Process) -> None:
             pass
 
 
-async def run_process(argv: list[str], cwd: Path, timeout: float) -> tuple[int | None, str, bool]:
+async def run_process(argv: list[str], cwd: Path, timeout: float, extra_env: dict | None = None) -> tuple[int | None, str, bool]:
     """Run without a shell. Returns (exit_code, output, timed_out). Killed on timeout, cancel, or runaway output."""
     env = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG") or not SECRET_ENV.search(k)}
-    env.update({"GIT_TERMINAL_PROMPT": "0", "PYTHONUNBUFFERED": "1", "CI": "1"})
+    env.update({"GIT_TERMINAL_PROMPT": "0", "PYTHONUNBUFFERED": "1", "CI": "1", **(extra_env or {})})
     kwargs: dict = {}
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -177,7 +177,7 @@ async def _run_tests(args: dict, ctx: ToolContext) -> str:
     code, out, timed_out = await run_process(_resolve_exe(argv), root, ctx.command_timeout)
     if timed_out:
         raise ToolError(f"Tests timed out after {ctx.command_timeout:g}s and were stopped. Output so far:\n{tail(out.strip(), ctx.max_output)}")
-    verdict = "PASSED" if code == 0 else f"FAILED (exit code {code})"
+    verdict = "PASSED" if code == 0 else "NO TESTS WERE COLLECTED (pytest exit code 5)" if code == 5 else f"FAILED (exit code {code})"
     return f"Tests {verdict}\n" + (tail(out.strip(), ctx.max_output) or "(no output)")
 
 
@@ -187,7 +187,8 @@ async def _run_tests(args: dict, ctx: ToolContext) -> str:
 async def _git(ctx: ToolContext, *args: str) -> str:
     try:
         code, out, timed_out = await run_process(
-            ["git", "--no-pager", "-c", "core.quotepath=false", *args], ctx.workspace.resolve(), 20
+            ["git", "--no-pager", "-c", "core.quotepath=false", *args], ctx.workspace.resolve(), 20,
+            extra_env={"GIT_CEILING_DIRECTORIES": str(ctx.workspace.resolve().parent)},  # never climb into a parent repo
         )
     except FileNotFoundError:
         raise ToolError("git is not installed or not on PATH.") from None

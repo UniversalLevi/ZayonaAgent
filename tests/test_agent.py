@@ -56,7 +56,10 @@ def make(tmp_path, turns, **kw):
 
 
 def run_agent(client, cid, content="go", approve=None, **extra):
-    """Stream an agent run. approve: None -> never answer, True/False -> answer every approval that way."""
+    """Stream an agent run.
+    approve: None -> never answer; True/False -> answer every approval that way;
+             callable(ev) -> called with the approval_required event, returns True/False/None.
+    """
     events = []
     with client.stream("POST", f"/conversations/{cid}/agent", json={"content": content, **extra}) as r:
         if r.status_code != 200:
@@ -68,7 +71,9 @@ def run_agent(client, cid, content="go", approve=None, **extra):
             ev = json.loads(line[6:])
             events.append(ev)
             if ev["type"] == "approval_required" and approve is not None:
-                client.post(f"/approvals/{ev['approval_id']}", json={"approve": approve})
+                decision = approve(ev) if callable(approve) else approve
+                if decision is not None:
+                    client.post(f"/approvals/{ev['approval_id']}", json={"approve": decision})
     return 200, events
 
 
@@ -350,7 +355,7 @@ def test_history_is_inspectable(tmp_path, conv):
         assert detail["steps"][1]["arguments"] == {"expression": "2+2"} and detail["steps"][1]["output"] == "4"
         assert detail["steps"][0]["output"] == "Plan: add."
         assert client.get("/runs/nope").status_code == 404
-        assert client.get("/tools").json()[0]["name"] == "calculate"
+        assert "calculate" in [t["name"] for t in client.get("/tools").json()]
 
 
 def test_cancel_during_model_turn_frees_the_slot(tmp_path, conv):

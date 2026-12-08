@@ -95,4 +95,17 @@ def run_checks(settings: Settings, api: ApiClient) -> list[Check]:
     else:
         checks.append(Check(OK, "Database", "not created yet (made on first start)"))
 
+    # Playwright / browser automation (optional)
+    from .browser import INSTALL_HINT, playwright_available
+    if playwright_available():
+        try:
+            r = subprocess.run([sys.executable, "-m", "playwright", "install", "--dry-run", "chromium"], capture_output=True, timeout=10)
+            has_chromium = r.returncode == 0 or b"chromium" in (r.stdout + r.stderr).lower()
+        except Exception:
+            has_chromium = False
+        checks.append(Check(OK, "Browser (Playwright)", "installed, Chromium available" if has_chromium else "installed"))
+    else:
+        checks.append(Check(WARN, "Browser (Playwright)", "not installed (optional)",
+                            INSTALL_HINT))
+
     return checks

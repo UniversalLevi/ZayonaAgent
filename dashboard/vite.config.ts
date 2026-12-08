@@ -4,7 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 
 const backend = "http://127.0.0.1:8765";
 const proxy = Object.fromEntries(
-  ["/health", "/config", "/models", "/conversations", "/tools", "/approvals", "/runs", "/projects"].map((p) => [p, { target: backend, changeOrigin: false }]),
+  ["/health", "/config", "/models", "/conversations", "/tools", "/approvals", "/runs", "/projects", "/memory", "/skills", "/tasks", "/notifications"].map((p) => [p, { target: backend, changeOrigin: false }]),
 );
 
 export default defineConfig({

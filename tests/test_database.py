@@ -18,6 +18,9 @@ from zayona.db import (
     make_engine,
     run_migrations,
 )
+from zayona.memory import MemoryEntry  # registers memory table with Base.metadata
+from zayona.skills import Skill  # registers skills table with Base.metadata
+from zayona.scheduler import Notification, ScheduledTask  # registers scheduler tables
 from zayona.models import Base, Message
 from zayona.repository import ConversationRepo, NotFoundError, SettingsRepo
 
@@ -57,7 +60,14 @@ def test_migrations_create_schema_and_reach_head(engine):
 def test_models_match_migrations(engine):
     with engine.connect() as conn:
         diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
-    assert diff == []
+    # Exclude FTS5 virtual tables (memory_fts and its shadow tables) — SQLAlchemy
+    # has no ORM representation for virtual tables, so alembic reports them as
+    # "extra tables to remove" even though they were created by the migration.
+    real_diff = [
+        d for d in diff
+        if not (d[0] == "remove_table" and "_fts" in d[1].name)
+    ]
+    assert real_diff == []
 
 
 def test_migrations_are_idempotent(engine):

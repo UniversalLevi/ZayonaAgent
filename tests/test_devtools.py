@@ -127,6 +127,25 @@ async def test_restore_goes_back_to_a_chosen_version(proj):
         await run("restore_file", proj, path="src/app.py", version="19990101-000000")
 
 
+def test_diff_lines_are_separated_even_without_a_trailing_newline(tmp_path):
+    from zayona.tools import make_diff
+    assert make_diff("f", "Hello World!", "Hello Universe!").splitlines()[-2:] == ["-Hello World!", "+Hello Universe!"]
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git not installed")
+async def test_git_does_not_climb_into_a_parent_repository(tmp_path):
+    git(tmp_path, "init", "-q")
+    inner = tmp_path / "workspace"
+    inner.mkdir()
+    with pytest.raises(ToolError, match="not a git repository"):
+        await run("git_status", inner)
+
+
+async def test_run_tests_says_so_when_no_tests_exist(proj):
+    (proj / "tests").mkdir()
+    assert (await run("run_tests", proj)).startswith("Tests NO TESTS WERE COLLECTED")
+
+
 def test_previews_show_a_diff_before_anything_changes(proj):
     ctx = ToolContext(proj)
     edit = default_registry().get("edit_file")
