@@ -62,6 +62,7 @@ class AgentService:
         self.browser = browser
         self.memory = memory
         self.skills = None  # set by app.py after SkillStore is created
+        self.mcp = None  # set by app.py after MCPManager is created
         self._pending: dict[str, _Pending] = {}
 
     # -- approvals -----------------------------------------------------------------------------
@@ -195,7 +196,7 @@ class AgentService:
         turn_text: list[str] = []
         tools = self.registry.schemas()
         project, root = self.projects.active() if self.projects else ("default", s.workspace)
-        ctx = ToolContext(root, s.agent_output_limit, s.command_timeout_s, browser=self.browser, memory=self.memory, skills=getattr(self, "skills", None))
+        ctx = ToolContext(root, s.agent_output_limit, s.command_timeout_s, browser=self.browser, memory=self.memory, skills=getattr(self, "skills", None), mcp=getattr(self, "mcp", None))
         options = replace(g.options, num_ctx=max(g.options.num_ctx, s.agent_num_ctx))
         # Build system prompt with memory context injected
         mem_snippet = self.memory.context_snippet() if self.memory else ""

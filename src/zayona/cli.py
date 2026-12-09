@@ -2,6 +2,7 @@
 
 import functools
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import typer
@@ -14,7 +15,9 @@ from .cli_chat import ChatSession, local_time, print_tools
 from .cli_client import ApiClient, CliError
 from .config import Settings
 from .doctor import FAIL, OK, WARN, run_checks
-from .process import start_backend, stop_backend
+from .process import pid_file, start_backend, stop_backend
+from . import autostart as autostart_mod
+from .backuprestore import create_backup, inspect_backup, list_backups, restore_backup
 
 app = typer.Typer(
     add_completion=False,
@@ -364,6 +367,86 @@ def notifications(unread: bool = typer.Option(False, "--unread", help="Only show
     api.mark_all_notifications_read()
 
 
+mcp_app = typer.Typer(help="Connect external MCP (Model Context Protocol) servers to extend the agent's tools.", invoke_without_command=True)
+app.add_typer(mcp_app, name="mcp")
+
+
+def _print_mcp_servers(servers: list[dict]) -> None:
+    table = _table("", "Name", "Command", "Status", "Tools")
+    for s in servers:
+        cmd = " ".join([s["command"], *s["args"]])
+        status = s["status"] if s["status"] != "error" else f"error: {s['last_error']}"
+        table.add_row("*" if s["enabled"] else "", s["name"], cmd, status, str(s["tool_count"]))
+    console.print(table)
+
+
+@mcp_app.callback()
+@cli_command
+def mcp_list(ctx: typer.Context):
+    """List configured MCP servers (enabled ones are marked *)."""
+    if ctx.invoked_subcommand is None:
+        _print_mcp_servers(ApiClient(load_settings()).mcp_servers())
+
+
+@mcp_app.command("add")
+@cli_command
+def mcp_add(
+    name: str = typer.Argument(..., help="Short, unique name for this server."),
+    command: str = typer.Argument(..., help="Executable to launch, e.g. 'python' or 'npx'."),
+    args: list[str] = typer.Argument(None, help="Arguments for the command, e.g. a server script path."),
+):
+    """Connect to an MCP server (launched as a subprocess over stdio). Its tools are added to
+    the agent's tool list, always requiring your approval since it's external code."""
+    api = ApiClient(load_settings())
+    srv = api.create_mcp_server(name, command, args or [])
+    if srv["status"] == "connected":
+        console.print(f"Connected to '{srv['name']}' — {srv['tool_count']} tool(s) available.")
+    else:
+        console.print(f"[yellow]'{srv['name']}' added but not connected: {srv['last_error']}[/yellow]")
+
+
+@mcp_app.command("tools")
+@cli_command
+def mcp_tools(name: str = typer.Argument(...)):
+    """List the tools one connected MCP server exposes."""
+    api = ApiClient(load_settings())
+    matches = [s for s in api.mcp_servers() if s["name"] == name or s["id"].startswith(name)]
+    if not matches:
+        raise CliError(f"No MCP server named or starting with '{name}'.")
+    tools = api.mcp_server_tools(matches[0]["id"])
+    if not tools:
+        console.print("[dim]No tools (server may not be connected).[/dim]")
+        return
+    table = _table("Tool", "Description")
+    for t in tools:
+        table.add_row(t["name"], t["description"])
+    console.print(table)
+
+
+@mcp_app.command("reconnect")
+@cli_command
+def mcp_reconnect(name: str = typer.Argument(...)):
+    """Reconnect to an MCP server (e.g. after it was restarted)."""
+    api = ApiClient(load_settings())
+    matches = [s for s in api.mcp_servers() if s["name"] == name or s["id"].startswith(name)]
+    if not matches:
+        raise CliError(f"No MCP server named or starting with '{name}'.")
+    srv = api.reconnect_mcp_server(matches[0]["id"])
+    console.print(f"{srv['name']}: {srv['status']}" + (f" ({srv['last_error']})" if srv["last_error"] else ""))
+
+
+@mcp_app.command("remove")
+@cli_command
+def mcp_remove(name: str = typer.Argument(...)):
+    """Disconnect and forget an MCP server."""
+    api = ApiClient(load_settings())
+    matches = [s for s in api.mcp_servers() if s["name"] == name or s["id"].startswith(name)]
+    if not matches:
+        raise CliError(f"No MCP server named or starting with '{name}'.")
+    api.delete_mcp_server(matches[0]["id"])
+    console.print(f"Removed '{matches[0]['name']}'.")
+
+
 @app.command()
 @cli_command
 def tools():
@@ -548,6 +631,168 @@ def doctor():
         if c.status == FAIL or (c.status == WARN and worst == OK):
             worst = c.status
     raise typer.Exit(1 if worst == FAIL else 0)
+
+
+@app.command()
+@cli_command
+def backup(
+    out: Path | None = typer.Option(None, "--out", "-o", help="Write to this path instead of data/backups/."),
+):
+    """Back up the database, workspace, and .env into a single zip file."""
+    settings = load_settings()
+    dest = create_backup(settings, out)
+    size_mb = dest.stat().st_size / 1e6
+    console.print(f"Backup written to {dest} ({size_mb:.1f} MB)")
+
+
+@app.command("backups")
+@cli_command
+def backups_cmd():
+    """List backups in data/backups/."""
+    settings = load_settings()
+    backups = list_backups(settings)
+    if not backups:
+        console.print("No backups yet. Create one with: zayona backup")
+        return
+    table = _table("File", "Size", "Created")
+    for b in backups:
+        st = b.stat()
+        created = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")
+        table.add_row(b.name, f"{st.st_size / 1e6:.1f} MB", created)
+    console.print(table)
+
+
+@app.command()
+@cli_command
+def restore(
+    path: Path = typer.Argument(..., help="A backup zip file (see: zayona backups)."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask first."),
+):
+    """Restore the database and workspace from a backup zip, replacing the current ones."""
+    settings = load_settings()
+    api = ApiClient(settings)
+    if not path.is_file():
+        raise CliError(f"Backup file not found: {path}")
+    info = inspect_backup(path)
+    console.print(
+        f"This backup has: database={'yes' if info['has_database'] else 'no'}, "
+        f"{info['workspace_files']} workspace file(s), .env={'yes' if info['has_env'] else 'no'}."
+    )
+    if not yes and not typer.confirm(
+        "This will REPLACE your current database and workspace. Continue?", default=False
+    ):
+        console.print("Not restored.")
+        raise typer.Exit(1)
+    if api.is_up():
+        console.print("[dim]Stopping the backend first...[/dim]")
+        stop_backend(settings, api)
+    restored = restore_backup(settings, path)
+    parts = []
+    if restored["database"]:
+        parts.append("database")
+    if restored["workspace_files"]:
+        parts.append(f"{restored['workspace_files']} workspace file(s)")
+    if restored["env"]:
+        parts.append(".env")
+    console.print(f"Restored: {', '.join(parts) if parts else 'nothing (the backup was empty)'}.")
+    console.print("Start the backend again with: zayona start")
+
+
+autostart_app = typer.Typer(
+    help="Start the backend automatically when you log in (Windows Task Scheduler).",
+    invoke_without_command=True,
+)
+app.add_typer(autostart_app, name="autostart")
+
+
+@autostart_app.callback()
+@cli_command
+def autostart_default(ctx: typer.Context):
+    """Show whether autostart is enabled (or use a subcommand)."""
+    if ctx.invoked_subcommand is not None:
+        return
+    try:
+        console.print(f"Autostart is [bold]{autostart_mod.status()}[/bold].")
+    except autostart_mod.AutostartUnsupported as e:
+        console.print(f"[yellow]{e}[/yellow]")
+
+
+@autostart_app.command("enable")
+@cli_command
+def autostart_enable():
+    """Start Zayona automatically at login."""
+    try:
+        console.print(autostart_mod.enable())
+    except autostart_mod.AutostartUnsupported as e:
+        raise CliError(str(e)) from None
+    except RuntimeError as e:
+        raise CliError(str(e)) from None
+
+
+@autostart_app.command("disable")
+@cli_command
+def autostart_disable():
+    """Stop starting Zayona automatically at login."""
+    try:
+        console.print(autostart_mod.disable())
+    except autostart_mod.AutostartUnsupported as e:
+        raise CliError(str(e)) from None
+    except RuntimeError as e:
+        raise CliError(str(e)) from None
+
+
+@autostart_app.command("status")
+@cli_command
+def autostart_status():
+    """Show whether autostart is enabled."""
+    try:
+        console.print(autostart_mod.status())
+    except autostart_mod.AutostartUnsupported as e:
+        raise CliError(str(e)) from None
+
+
+@app.command()
+@cli_command
+def uninstall(
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask first."),
+    wipe_data: bool = typer.Option(False, "--wipe-data", help="Also permanently delete the data folder (database, workspace, backups, logs)."),
+):
+    """Stop the backend, disable autostart, and optionally delete all local data."""
+    settings = load_settings()
+    api = ApiClient(settings)
+
+    if api.is_up():
+        result = stop_backend(settings, api)
+        console.print(
+            {"not running": "Backend was not running.", "graceful": "Backend stopped.",
+             "forced": "Backend did not exit in time and was force-stopped."}[result]
+        )
+
+    try:
+        console.print(autostart_mod.disable())
+    except autostart_mod.AutostartUnsupported:
+        pass  # nothing to disable off Windows
+    except RuntimeError as e:
+        console.print(f"[yellow]Could not disable autostart: {e}[/yellow]")
+
+    pidf = pid_file(settings)
+    pidf.unlink(missing_ok=True)
+
+    if wipe_data:
+        if not yes and not typer.confirm(
+            f"Permanently delete {settings.data_dir} (database, workspace, backups, logs)?", default=False
+        ):
+            console.print("Data folder kept. Uninstall finished without deleting data.")
+            return
+        import shutil as _shutil
+
+        if settings.data_dir.exists():
+            _shutil.rmtree(settings.data_dir)
+        console.print(f"Deleted {settings.data_dir}.")
+    else:
+        console.print(f"Your data is kept at {settings.data_dir}. Pass --wipe-data to delete it too.")
+
+    console.print("Zayona has been stopped and will no longer start automatically.")
 
 
 @app.command()

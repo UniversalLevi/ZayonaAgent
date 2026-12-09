@@ -1,5 +1,6 @@
 """Environment checks for `zayona doctor`. Works whether or not the backend is running."""
 
+import re
 import shutil
 import socket
 import sqlite3
@@ -21,6 +22,49 @@ class Check:
     name: str
     detail: str
     hint: str = ""
+
+
+def parse_gpu_csv_line(line: str) -> tuple[str, float, float]:
+    """'name, total_mib, used_mib' (csv,noheader,nounits) -> (name, total_gb, used_gb)."""
+    name, total_mib, used_mib = (p.strip() for p in line.split(","))
+    return name, float(total_mib) / 1024, float(used_mib) / 1024
+
+
+def _format_gpu_line(line: str) -> str:
+    name, total_gb, used_gb = parse_gpu_csv_line(line)
+    return f"{name}, {total_gb:.1f} GB total, {used_gb:.1f} GB used"
+
+
+def estimate_model_vram_gb(model_name: str) -> float | None:
+    """Rough VRAM needed for an Ollama model tag, from its parameter count (e.g. 'qwen3.5:4b' -> ~3.4 GB).
+
+    Assumes a 4-bit quantization (~0.6 GB per billion parameters) plus ~1 GB of
+    overhead for context/KV cache. This is intentionally approximate -- it's a
+    sanity check, not a promise -- and returns None when no size can be parsed
+    from the tag (e.g. a model named without a parameter count).
+    """
+    m = re.search(r"(\d+(?:\.\d+)?)\s*[bB](?![a-zA-Z])", model_name)
+    if not m:
+        return None
+    billions = float(m.group(1))
+    return round(billions * 0.6 + 1.0, 1)
+
+
+def estimate_vram_check(gpu_csv_line: str, model_name: str) -> Check:
+    """OK/WARN check comparing a model's estimated VRAM need against free GPU memory."""
+    needed = estimate_model_vram_gb(model_name)
+    if needed is None:
+        return Check(OK, "VRAM headroom", f"could not estimate size of '{model_name}' from its name")
+    _, total_gb, used_gb = parse_gpu_csv_line(gpu_csv_line)
+    free_gb = total_gb - used_gb
+    detail = f"{model_name} needs roughly {needed:.1f} GB; {free_gb:.1f} GB free of {total_gb:.1f} GB"
+    if free_gb >= needed:
+        return Check(OK, "VRAM headroom", detail)
+    return Check(
+        WARN, "VRAM headroom", detail,
+        "The model may not fit entirely in VRAM and could run partly on the CPU (slower). "
+        "Try a smaller or more quantized model, or close other GPU programs.",
+    )
 
 
 def run_checks(settings: Settings, api: ApiClient) -> list[Check]:
@@ -59,10 +103,11 @@ def run_checks(settings: Settings, api: ApiClient) -> list[Check]:
 
     try:
         out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader"],
+            ["nvidia-smi", "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=10, check=True,
         ).stdout.strip().splitlines()[0]
-        checks.append(Check(OK, "GPU", out))
+        checks.append(Check(OK, "GPU", _format_gpu_line(out)))
+        checks.append(estimate_vram_check(out, settings.default_model))
     except (OSError, subprocess.SubprocessError, IndexError):
         checks.append(Check(WARN, "GPU", "no NVIDIA GPU visible to nvidia-smi", "Inference would run on the CPU, which is much slower."))
 
@@ -107,5 +152,13 @@ def run_checks(settings: Settings, api: ApiClient) -> list[Check]:
     else:
         checks.append(Check(WARN, "Browser (Playwright)", "not installed (optional)",
                             INSTALL_HINT))
+
+    # MCP client (optional)
+    from .mcpclient import mcp_available
+    if mcp_available():
+        checks.append(Check(OK, "MCP client", "installed"))
+    else:
+        checks.append(Check(WARN, "MCP client", "not installed (optional)",
+                            "pip install \"zayona[mcp]\" to connect external MCP servers (zayona mcp add ...)."))
 
     return checks

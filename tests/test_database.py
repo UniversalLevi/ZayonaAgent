@@ -21,6 +21,7 @@ from zayona.db import (
 from zayona.memory import MemoryEntry  # registers memory table with Base.metadata
 from zayona.skills import Skill  # registers skills table with Base.metadata
 from zayona.scheduler import Notification, ScheduledTask  # registers scheduler tables
+from zayona.mcpservers import McpServer  # registers mcp_servers table with Base.metadata
 from zayona.models import Base, Message
 from zayona.repository import ConversationRepo, NotFoundError, SettingsRepo
 

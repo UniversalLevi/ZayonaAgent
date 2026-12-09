@@ -59,6 +59,7 @@ class ToolContext:
     browser: object | None = None  # BrowserManager, when browser automation is available
     memory: object | None = None  # MemoryStore, always available when DB is ready
     skills: object | None = None  # SkillStore, always available when DB is ready
+    mcp: object | None = None  # MCPManager, when any MCP server is configured
 
 
 _TYPES: dict[str, tuple[type, ...]] = {
@@ -104,6 +105,15 @@ class ToolRegistry:
         if tool.name in self._tools:
             raise ValueError(f"tool {tool.name!r} already registered")
         self._tools[tool.name] = tool
+
+    def unregister(self, name: str) -> None:
+        """Remove a tool if present (no-op otherwise). Used for dynamic tools, e.g. from MCP servers."""
+        self._tools.pop(name, None)
+
+    def unregister_prefix(self, prefix: str) -> None:
+        """Remove every tool whose name starts with prefix. Used to drop all of one MCP server's tools."""
+        for name in [n for n in self._tools if n.startswith(prefix)]:
+            del self._tools[name]
 
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)

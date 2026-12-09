@@ -166,6 +166,32 @@ class ApiClient:
     def mark_all_notifications_read(self) -> None:
         self._request("POST", "/notifications/read-all")
 
+    # ---- MCP servers (Phase 11) ------------------------------------------------------------
+
+    def mcp_servers(self) -> list[dict]:
+        return self._request("GET", "/mcp/servers")
+
+    def mcp_server(self, server_id: str) -> dict:
+        return self._request("GET", f"/mcp/servers/{server_id}")
+
+    def mcp_server_tools(self, server_id: str) -> list[dict]:
+        return self._request("GET", f"/mcp/servers/{server_id}/tools")
+
+    def create_mcp_server(self, name: str, command: str, args: list[str] | None = None,
+                           env: dict[str, str] | None = None, enabled: bool = True) -> dict:
+        return self._request("POST", "/mcp/servers", json={
+            "name": name, "command": command, "args": args or [], "env": env or {}, "enabled": enabled,
+        }, timeout=20.0)
+
+    def update_mcp_server(self, server_id: str, **fields) -> dict:
+        return self._request("PATCH", f"/mcp/servers/{server_id}", json=fields, timeout=20.0)
+
+    def reconnect_mcp_server(self, server_id: str) -> dict:
+        return self._request("POST", f"/mcp/servers/{server_id}/reconnect", timeout=20.0)
+
+    def delete_mcp_server(self, server_id: str) -> None:
+        self._request("DELETE", f"/mcp/servers/{server_id}")
+
     def chat_stream(self, conversation_id: str, body: dict, agent: bool = False) -> Iterator[dict]:
         """Yield SSE events. Closing this generator drops the connection, which cancels the reply."""
         timeout = httpx.Timeout(10.0, read=150.0)

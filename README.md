@@ -162,3 +162,63 @@ zayona notifications    # see results from scheduled runs
 - The scheduler is a lightweight background loop inside the backend (checks every 15s); it only runs while
   `zayona start`/`zayona serve` is running.
 - Manage tasks from the **Tasks** tab in the dashboard, which also shows last run time, status and result.
+
+## MCP servers (Phase 11)
+
+Zayona can connect to external **MCP (Model Context Protocol)** servers and add their tools to the agent —
+the same protocol tools like Claude Desktop and Claude Code use, so any MCP server built for those works here too.
+
+```powershell
+pip install "zayona[mcp]"   # one-time, installs the mcp client library
+zayona mcp add weather python C:\path\to\weather_server.py
+zayona mcp                  # list connected servers
+zayona mcp tools weather    # see what it offers
+zayona chat --agent
+you> what's the weather in Hyderabad?   # agent calls the MCP tool, asks you to approve it
+zayona mcp remove weather
+```
+
+- Each server is launched as its own subprocess over stdio and kept running in the background for as
+  long as the backend runs; its tools appear in `zayona tools` as `mcp__<server>__<tool>`.
+- Every MCP tool call **always** asks for your approval — it's external code you didn't write, so there's
+  no "trust this one" switch.
+- A server that fails to start (bad command, crashes, etc.) shows `status: error` with the reason — the
+  rest of Zayona keeps working normally.
+- Manage servers (add, reconnect, enable/disable, remove) from the **MCP servers** tab in the dashboard too.
+- `zayona doctor` reports whether the `mcp` package is installed.
+
+## Operability: backup/restore, autostart, uninstall (Phase 12)
+
+**Backup & restore** — snapshot the database, workspace and `.env` into one zip, and bring them back later:
+
+```powershell
+zayona backup                 # writes data\backups\zayona-backup-<timestamp>.zip
+zayona backups                 # list existing backups
+zayona restore data\backups\zayona-backup-20261208-120000.zip
+```
+
+`restore` stops the backend first if it's running, asks for confirmation (unless you pass `--yes`), and then
+**replaces** the current database and workspace with the backup's contents — it's a full restore, not a merge.
+A backup made before a risky change (a big agent-driven edit, an upgrade) is good insurance.
+
+**Autostart** — start the backend automatically whenever you log in to Windows, using Task Scheduler:
+
+```powershell
+zayona autostart enable     # creates a scheduled task that runs `zayona start` at logon
+zayona autostart status     # enabled / disabled
+zayona autostart disable
+```
+
+This only works on Windows (it shells out to `schtasks.exe`); on other platforms it reports plainly that
+autostart isn't available there.
+
+**Uninstall** — stop everything cleanly, optionally taking your data with it:
+
+```powershell
+zayona uninstall                 # stops the backend, disables autostart, keeps your data folder
+zayona uninstall --wipe-data     # also asks to permanently delete data\ (database, workspace, backups, logs)
+```
+
+**Doctor: VRAM headroom** — `zayona doctor` now estimates whether your default model fits in free GPU memory
+(a rough parameter-count-based estimate, e.g. a 4B model needs roughly 3.4 GB), and warns if it looks like
+it won't fit, which usually means slower, partly-CPU inference.

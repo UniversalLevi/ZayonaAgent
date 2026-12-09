@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Conversation, type ModelsInfo } from "./api";
 import { chatHref, parseRoute, type Route } from "./route";
 import ChatView from "./ChatView";
-import { ModelsPage, SettingsPage, StatusPage, ToolsPage, ProjectsPage, MemoryPage, SkillsPage, TasksPage, NotificationsPage } from "./Pages";
+import { ModelsPage, SettingsPage, StatusPage, ToolsPage, ProjectsPage, MemoryPage, SkillsPage, TasksPage, NotificationsPage, McpPage } from "./Pages";
 
 export default function App() {
   const [route, setRoute] = useState<Route>(parseRoute(location.hash));
@@ -70,6 +70,7 @@ export default function App() {
           <a href="#/skills" className={navClass(route.page === "skills")}>Skills</a>
           <a href="#/tasks" className={navClass(route.page === "tasks")}>Tasks</a>
           <a href="#/notifications" className={navClass(route.page === "notifications")}>Notifications</a>
+          <a href="#/mcp" className={navClass(route.page === "mcp")}>MCP servers</a>
           <a href="#/status" className={navClass(route.page === "status")}>Status</a>
           <a href="#/settings" className={navClass(route.page === "settings")}>Settings</a>
         </nav>
@@ -84,6 +85,7 @@ export default function App() {
         {route.page === "skills" && <SkillsPage />}
         {route.page === "tasks" && <TasksPage />}
         {route.page === "notifications" && <NotificationsPage />}
+        {route.page === "mcp" && <McpPage />}
         {route.page === "status" && <StatusPage />}
         {route.page === "settings" && <SettingsPage />}
       </main>

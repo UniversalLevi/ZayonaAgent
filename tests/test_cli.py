@@ -505,3 +505,82 @@ def test_projects_commands(backend, tmp_path, monkeypatch):
     r = runner.invoke(app, ["projects", "use", "ghost"])
     assert r.exit_code == 1 and "No project named" in r.output
     assert runner.invoke(app, ["projects", "remove", "my-repo"]).exit_code == 0 and repo.exists()
+
+
+# ---- backup / restore / autostart / uninstall ------------------------------
+# These exercise the data folder directly, with no live backend (ApiClient.is_up()
+# sees a free port), matching the pattern in test_commands_say_so_when_backend_is_down.
+
+
+@pytest.fixture
+def no_backend_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("ZAYONA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ZAYONA_PORT", str(free_port()))
+    return tmp_path
+
+
+def test_backup_then_restore_roundtrip(no_backend_env):
+    data = no_backend_env
+    ws = data / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "a.txt").write_text("original")
+
+    r = run("backup")
+    assert r.exit_code == 0 and "Backup written to" in r.output
+
+    r = run("backups")
+    assert r.exit_code == 0 and ".zip" in r.output
+
+    (ws / "a.txt").write_text("changed after backup")
+    zip_path = sorted((data / "backups").glob("*.zip"))[0]
+    r = run("restore", str(zip_path), "--yes")
+    assert r.exit_code == 0 and "Restored" in r.output
+    assert (ws / "a.txt").read_text() == "original"
+
+
+def test_restore_missing_file_fails_cleanly(no_backend_env):
+    r = run("restore", str(no_backend_env / "nope.zip"), "--yes")
+    assert r.exit_code == 1 and "not found" in r.output
+
+
+def test_restore_without_yes_asks_first_and_can_be_declined(no_backend_env):
+    (no_backend_env / "workspace").mkdir(parents=True, exist_ok=True)
+    r = run("backup")
+    assert r.exit_code == 0
+    zip_path = sorted((no_backend_env / "backups").glob("*.zip"))[0]
+    r = run("restore", str(zip_path), input="n\n")
+    assert r.exit_code == 1 and "Not restored" in r.output
+
+
+def test_backups_with_none_yet(no_backend_env):
+    r = run("backups")
+    assert r.exit_code == 0 and "No backups yet" in r.output
+
+
+def test_autostart_commands_report_unsupported_outside_windows(no_backend_env):
+    r = run("autostart")
+    assert r.exit_code == 0 and "only available on Windows" in r.output
+    for sub in ("enable", "disable", "status"):
+        r = run("autostart", sub)
+        assert r.exit_code == 1 and "Windows" in r.output
+
+
+def test_uninstall_stops_backend_and_keeps_data_by_default(no_backend_env):
+    r = run("uninstall", "--yes")
+    assert r.exit_code == 0
+    assert "kept" in r.output.lower()
+    assert "stopped" in r.output.lower()
+    assert no_backend_env.exists()
+
+
+def test_uninstall_can_wipe_data_when_asked(no_backend_env):
+    (no_backend_env / "workspace").mkdir(parents=True, exist_ok=True)
+    r = run("uninstall", "--yes", "--wipe-data")
+    assert r.exit_code == 0 and "Deleted" in r.output
+    assert not no_backend_env.exists()
+
+
+def test_uninstall_without_wipe_data_flag_keeps_data_even_with_yes(no_backend_env):
+    r = run("uninstall", "--yes")
+    assert r.exit_code == 0
+    assert no_backend_env.exists()

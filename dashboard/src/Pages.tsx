@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   api, ApiError, type Health, type MemoryEntry, type ModelsInfo, type ProjectList, type ToolInfo,
-  type Skill, type ScheduledTask, type Notification,
+  type Skill, type ScheduledTask, type Notification, type McpServer, type McpTool,
 } from "./api";
 import { formatSize, formatUptime } from "./route";
 
@@ -364,6 +364,94 @@ export function NotificationsPage() {
           ))}
         </div>
       )}
+    </Page>
+  );
+}
+
+function statusColor(status: McpServer["status"]): string {
+  if (status === "connected") return "bg-emerald-400/15 text-emerald-300";
+  if (status === "error") return "bg-red-400/15 text-red-300";
+  return "bg-raised text-muted";
+}
+
+export function McpPage() {
+  const [servers, setServers] = useState<McpServer[]>([]);
+  const [toolsByServer, setToolsByServer] = useState<Record<string, McpTool[]>>({});
+  const [name, setName] = useState("");
+  const [command, setCommand] = useState("");
+  const [args, setArgs] = useState("");
+  const [msg, setMsg] = useState("");
+
+  const load = useCallback(() => {
+    api.mcpServers().then((list) => {
+      setServers(list);
+      list.filter((s) => s.status === "connected").forEach((s) => {
+        api.mcpServerTools(s.id).then((tools) => setToolsByServer((prev) => ({ ...prev, [s.id]: tools }))).catch(() => {});
+      });
+    }).catch(() => setServers([]));
+  }, []);
+  useEffect(() => { load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
+
+  function act(p: Promise<unknown>, ok: string) {
+    p.then(() => { setMsg(ok); load(); }).catch((e: unknown) => setMsg(e instanceof ApiError ? e.message : String(e)));
+  }
+
+  return (
+    <Page title="MCP servers">
+      <p className="mb-4 text-sm text-muted">
+        Connect external MCP (Model Context Protocol) servers to give the agent more tools — launched as
+        subprocesses over stdio, so anything you add here runs on your machine with your permissions. Every
+        MCP tool call always asks for your approval first, since it's code you didn't write.
+      </p>
+      {servers.length === 0 && <p className="text-sm text-muted">No MCP servers connected yet.</p>}
+      {servers.length > 0 && (
+        <div className="rounded-lg border border-line divide-y divide-line">
+          {servers.map((s) => (
+            <div key={s.id} className="px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs text-accent">{s.name}</span>
+                <span className={`rounded px-1.5 py-0.5 text-xs ${statusColor(s.status)}`}>{s.status}</span>
+                <span className="text-xs text-muted">{[s.command, ...s.args].join(" ")}</span>
+                <div className="ml-auto flex gap-1">
+                  <button onClick={() => act(api.reconnectMcpServer(s.id), "Reconnected.")}
+                    className="rounded px-2 py-1 text-xs text-muted hover:text-accent">Reconnect</button>
+                  <button onClick={() => act(api.updateMcpServer(s.id, { enabled: !s.enabled }), s.enabled ? "Disabled." : "Enabled.")}
+                    className="rounded px-2 py-1 text-xs text-muted hover:text-accent">{s.enabled ? "Disable" : "Enable"}</button>
+                  <button onClick={() => { if (window.confirm(`Remove MCP server "${s.name}"?`)) act(api.deleteMcpServer(s.id), "Removed."); }}
+                    className="rounded px-2 py-1 text-xs text-muted hover:text-red-300">✕</button>
+                </div>
+              </div>
+              {s.status === "error" && s.last_error && <p className="mt-1 text-xs text-red-300">{s.last_error}</p>}
+              {toolsByServer[s.id] && toolsByServer[s.id].length > 0 && (
+                <ul className="mt-1.5 space-y-0.5">
+                  {toolsByServer[s.id].map((t) => (
+                    <li key={t.name} className="text-xs text-muted">
+                      <span className="font-mono text-accent">{t.name}</span> — {t.description}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      <form className="mt-4 grid gap-2" onSubmit={(e) => {
+        e.preventDefault();
+        if (!name.trim() || !command.trim()) return;
+        act(api.createMcpServer({ name: name.trim(), command: command.trim(), args: args.split(" ").map((a) => a.trim()).filter(Boolean) }), "Connecting…");
+        setName(""); setCommand(""); setArgs("");
+      }}>
+        <div className="flex gap-2">
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Server name"
+            className="w-40 shrink-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+          <input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="Command (e.g. python, npx)" aria-label="Command"
+            className="w-48 shrink-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+          <input value={args} onChange={(e) => setArgs(e.target.value)} placeholder="Arguments (space-separated)" aria-label="Arguments"
+            className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+        </div>
+        <button className="w-fit rounded-lg bg-accent px-3 py-2 text-sm font-medium text-bg disabled:opacity-40" disabled={!name.trim() || !command.trim()}>Connect</button>
+      </form>
+      {msg && <p role="alert" className="mt-2 text-sm">{msg}</p>}
     </Page>
   );
 }

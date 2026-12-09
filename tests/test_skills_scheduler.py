@@ -382,35 +382,78 @@ def test_skill_tools_registered(client):
 
 
 def test_skill_load_tool_finds_skill(client):
+    import asyncio
     client.post("/skills", json={"name": "my-skill", "prompt": "Do the thing.", "description": "desc"})
     app = client.app
-    from zayona.skilltools import _run_skill
+    from zayona.skilltools import skill_tools
     from zayona.tools import ToolContext
     ctx = ToolContext(workspace=app.state.settings.workspace, skills=app.state.skills)
-    result = _run_skill(ctx, "my-skill")
+    tool = next(t for t in skill_tools() if t.name == "skill_load")
+    # Call exactly as the agent engine does: handler(args_dict, ctx) -> an awaitable.
+    result = asyncio.run(tool.handler({"name": "my-skill"}, ctx))
     assert "Do the thing." in result
     assert "desc" in result
 
 
 def test_skill_load_tool_missing_skill_lists_available(client):
+    import asyncio
     client.post("/skills", json={"name": "known", "prompt": "x"})
     app = client.app
-    from zayona.skilltools import _run_skill
+    from zayona.skilltools import skill_tools
     from zayona.tools import ToolContext
     ctx = ToolContext(workspace=app.state.settings.workspace, skills=app.state.skills)
-    result = _run_skill(ctx, "unknown")
+    tool = next(t for t in skill_tools() if t.name == "skill_load")
+    result = asyncio.run(tool.handler({"name": "unknown"}, ctx))
     assert "not found" in result
     assert "known" in result
 
 
 def test_skill_list_tool(client):
+    import asyncio
     client.post("/skills", json={"name": "s1", "prompt": "x", "description": "first"})
     app = client.app
-    from zayona.skilltools import _list_skills
+    from zayona.skilltools import skill_tools
     from zayona.tools import ToolContext
     ctx = ToolContext(workspace=app.state.settings.workspace, skills=app.state.skills)
-    result = _list_skills(ctx)
+    tool = next(t for t in skill_tools() if t.name == "skill_list")
+    result = asyncio.run(tool.handler({}, ctx))
     assert "s1" in result and "first" in result
+
+
+def test_skill_tool_handlers_are_coroutine_functions():
+    """Regression guard: every tool handler must be an async function taking (args, ctx) —
+    not a plain callable — since the agent engine calls handler(args, ctx) expecting an
+    awaitable. A handler that isn't async/correctly-ordered raises a plain exception that
+    escapes the agent's tool-call try/except and crashes the whole SSE response."""
+    import inspect
+    from zayona.skilltools import skill_tools
+    for t in skill_tools():
+        assert inspect.iscoroutinefunction(t.handler), f"{t.name} handler must be 'async def'"
+        params = list(inspect.signature(t.handler).parameters)
+        assert params[:2] == ["args", "ctx"], f"{t.name} handler must take (args, ctx)"
+
+
+def test_every_registered_tool_handler_is_a_proper_coroutine_function():
+    """Same regression guard as above, but for the whole tool registry (built-in + memory +
+    browser + skills), so this class of bug can't recur in any future tool module."""
+    import inspect
+    from zayona.tools import add_memory_tools, add_skill_tools, default_registry
+
+    reg = default_registry()
+    add_memory_tools(reg)
+    add_skill_tools(reg)
+    try:
+        from zayona.browser import playwright_available
+        if playwright_available():
+            from zayona.tools import add_browser_tools
+            add_browser_tools(reg)
+    except ImportError:
+        pass
+
+    for t in reg.all():
+        assert inspect.iscoroutinefunction(t.handler), f"{t.name} handler must be 'async def'"
+        params = list(inspect.signature(t.handler).parameters)
+        assert params[:2] == ["args", "ctx"], f"{t.name} handler must take (args, ctx), got {params[:2]}"
 
 
 def test_scheduler_present_on_app_state(client):

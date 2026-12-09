@@ -1,5 +1,6 @@
 """FastAPI application factory."""
 
+import asyncio
 import logging
 import secrets
 import time
@@ -19,11 +20,14 @@ from .api_memory import router as memory_router
 from .api_chat import router as chat_router
 from .api_projects import router as projects_router
 from .api_skills import router as skills_router
+from .api_mcp import router as mcp_router
 from .projects import ProjectManager
 from .browser import BrowserManager, playwright_available
 from .memory import MemoryStore
 from .skills import SkillStore
 from .scheduler import Scheduler, TaskStore
+from .mcpclient import MCPManager, mcp_available, tools_for_server
+from .mcpservers import McpServer, McpServerStore
 from .tools import add_browser_tools, add_memory_tools, add_skill_tools, default_registry
 from .api_conversations import router as conversations_router
 from .chat import BusyError, ChatService
@@ -90,6 +94,44 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
         app.state.task_store = TaskStore(app.state.engine)
         app.state.scheduler = Scheduler(app.state.task_store, app.state.agent, app.state.session_factory)
         app.state.scheduler.start()
+
+        app.state.mcp = MCPManager()
+        app.state.mcp_servers = McpServerStore(app.state.engine)
+        app.state.agent.mcp = app.state.mcp
+
+        async def _sync_mcp_tools(name: str, conn) -> None:
+            app.state.registry.unregister_prefix(f"mcp__{name}__")
+            if conn is not None and conn.status == "connected":
+                for t in tools_for_server(name, conn):
+                    app.state.registry.register(t)
+
+        async def mcp_connect(srv: McpServer) -> None:
+            conn = await app.state.mcp.connect(srv.name, srv.command, srv.args, srv.env)
+            await _sync_mcp_tools(srv.name, conn)
+            try:
+                app.state.mcp_servers.update(srv.id, status=conn.status, last_error=conn.last_error, tool_count=len(conn.tools))
+            except KeyError:
+                pass  # server was deleted while connecting
+
+        async def mcp_disconnect(name: str) -> None:
+            await app.state.mcp.disconnect(name)
+            await _sync_mcp_tools(name, None)
+            srv = app.state.mcp_servers.get_by_name(name)
+            if srv is not None:
+                app.state.mcp_servers.update(srv.id, status="disconnected", tool_count=0)
+
+        app.state.mcp_connect = mcp_connect
+        app.state.mcp_disconnect = mcp_disconnect
+
+        if mcp_available():
+            for srv in app.state.mcp_servers.list():
+                if srv.enabled:
+                    asyncio.create_task(mcp_connect(srv))  # best-effort; a slow/broken server must not block startup
+        else:
+            for srv in app.state.mcp_servers.list():
+                if srv.enabled:
+                    app.state.mcp_servers.update(srv.id, status="error", last_error="The 'mcp' package is not installed (pip install 'zayona[mcp]').")
+
         # Shutdown token: readable only via the local filesystem, so a web page cannot stop the server.
         app.state.token = secrets.token_urlsafe(32)
         token_file = settings.data_dir / "zayona.token"
@@ -101,6 +143,7 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
             log.warning("Ollama unavailable at startup: %s", status.error)
         yield
         await app.state.scheduler.stop()
+        await app.state.mcp.close_all()
         token_file.unlink(missing_ok=True)
         await app.state.chat.shutdown()
         if app.state.browser is not None:
@@ -117,6 +160,7 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
     app.include_router(projects_router)
     app.include_router(memory_router)
     app.include_router(skills_router)
+    app.include_router(mcp_router)
 
     @app.exception_handler(NotFoundError)
     async def not_found_handler(_request: Request, exc: NotFoundError):

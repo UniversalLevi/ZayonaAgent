@@ -38,6 +38,13 @@ export interface ScheduledTask {
 }
 export interface Notification { id: number; kind: string; title: string; body: string; read: boolean; created_at: string }
 
+export interface McpServer {
+  id: string; name: string; command: string; args: string[]; env: Record<string, string>;
+  enabled: boolean; status: "connecting" | "connected" | "error" | "disconnected";
+  last_error: string | null; tool_count: number; created_at: string; updated_at: string;
+}
+export interface McpTool { name: string; description: string }
+
 export class ApiError extends Error {}
 
 async function detail(resp: Response): Promise<string> {
@@ -110,6 +117,15 @@ export const api = {
     request<Notification[]>("GET", `/notifications?unread_only=${unreadOnly}`),
   markNotificationRead: (id: number) => request<void>("POST", `/notifications/${id}/read`),
   markAllNotificationsRead: () => request<void>("POST", "/notifications/read-all"),
+
+  mcpServers: () => request<McpServer[]>("GET", "/mcp/servers"),
+  mcpServerTools: (id: string) => request<McpTool[]>("GET", `/mcp/servers/${id}/tools`),
+  createMcpServer: (body: { name: string; command: string; args?: string[]; env?: Record<string, string>; enabled?: boolean }) =>
+    request<McpServer>("POST", "/mcp/servers", body),
+  updateMcpServer: (id: string, patch: Partial<Pick<McpServer, "name" | "command" | "args" | "env" | "enabled">>) =>
+    request<McpServer>("PATCH", `/mcp/servers/${id}`, patch),
+  reconnectMcpServer: (id: string) => request<McpServer>("POST", `/mcp/servers/${id}/reconnect`),
+  deleteMcpServer: (id: string) => request<void>("DELETE", `/mcp/servers/${id}`),
 };
 
 /** Split an SSE buffer into complete events plus the unfinished remainder. */

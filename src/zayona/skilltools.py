@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
-from .tools import Tool, ToolContext, ToolRegistry
+from .tools import Tool, ToolContext, ToolError
 
 
 def _skills_store(ctx: ToolContext):
     store = getattr(ctx, "skills", None)
     if store is None:
-        raise RuntimeError("SkillStore not available in this context")
+        raise ToolError("Skills are not available in this context.")
     return store
 
 
-def _run_skill(ctx: ToolContext, name: str) -> str:
+async def _skill_load(args: dict, ctx: ToolContext) -> str:
     """Look up a skill by name and return its prompt text so the model can follow it."""
     store = _skills_store(ctx)
+    name = args["name"]
     sk = store.get_by_name(name)
     if sk is None:
-        # list available
         all_skills = store.list()
         names = ", ".join(s.name for s in all_skills) if all_skills else "(none)"
         return f"Skill {name!r} not found. Available skills: {names}"
@@ -30,7 +30,7 @@ def _run_skill(ctx: ToolContext, name: str) -> str:
     return "\n\n".join(parts)
 
 
-def _list_skills(ctx: ToolContext) -> str:
+async def _skill_list(args: dict, ctx: ToolContext) -> str:
     store = _skills_store(ctx)
     skills = store.list()
     if not skills:
@@ -42,29 +42,35 @@ def _list_skills(ctx: ToolContext) -> str:
     return "\n".join(lines)
 
 
-def add_skill_tools(registry: ToolRegistry) -> None:
-    registry.register(Tool(
-        name="skill_load",
-        description=(
-            "Load a saved skill by name and get its instructions. "
-            "Call this when the user asks you to use a specific skill or workflow. "
-            "The returned text is the skill's prompt — read and follow it."
-        ),
-        category="read",
-        parameters={
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "description": "Exact skill name to load"},
+def skill_tools() -> list[Tool]:
+    return [
+        Tool(
+            name="skill_load",
+            description=(
+                "Load a saved skill by name and get its instructions. "
+                "Call this when the user asks you to use a specific skill or workflow. "
+                "The returned text is the skill's prompt — read and follow it."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Exact skill name to load"},
+                },
+                "required": ["name"],
             },
-            "required": ["name"],
-        },
-        handler=lambda ctx, **kw: _run_skill(ctx, kw["name"]),
-    ))
+            category="read",
+            handler=_skill_load,
+        ),
+        Tool(
+            name="skill_list",
+            description="List all saved skills with their names and descriptions.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            category="read",
+            handler=_skill_list,
+        ),
+    ]
 
-    registry.register(Tool(
-        name="skill_list",
-        description="List all saved skills with their names and descriptions.",
-        category="read",
-        parameters={"type": "object", "properties": {}, "required": []},
-        handler=lambda ctx, **kw: _list_skills(ctx),
-    ))
+
+def add_skill_tools(registry) -> None:
+    for t in skill_tools():
+        registry.register(t)
