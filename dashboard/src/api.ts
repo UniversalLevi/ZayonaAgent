@@ -23,7 +23,7 @@ export interface RunStep { idx: number; kind: string; name: string | null; argum
 export interface RunDetail extends RunSummary { steps: RunStep[] }
 
 export interface ProjectList { active: string; projects: { name: string; path: string; active: boolean; exists: boolean }[] }
-export interface MemoryEntry { key: string; value: string; tags: string[]; created_at: string; updated_at: string }
+export interface MemoryEntry { key: string; value: string; tags: string[]; created_at: string; updated_at: string; has_embedding?: boolean | null }
 
 export interface Skill {
   id: string; name: string; description: string; prompt: string;
@@ -44,6 +44,11 @@ export interface McpServer {
   last_error: string | null; tool_count: number; created_at: string; updated_at: string;
 }
 export interface McpTool { name: string; description: string }
+
+export interface DoctorCheck { status: "ok" | "warn" | "fail"; name: string; detail: string; hint: string }
+export interface DoctorReport { worst: "ok" | "warn" | "fail"; checks: DoctorCheck[] }
+export interface Backup { name: string; size_bytes: number; created_at: string }
+export interface AutostartInfo { supported: boolean; status: "enabled" | "disabled" | null; message: string | null }
 
 export class ApiError extends Error {}
 
@@ -126,6 +131,13 @@ export const api = {
     request<McpServer>("PATCH", `/mcp/servers/${id}`, patch),
   reconnectMcpServer: (id: string) => request<McpServer>("POST", `/mcp/servers/${id}/reconnect`),
   deleteMcpServer: (id: string) => request<void>("DELETE", `/mcp/servers/${id}`),
+
+  doctor: () => request<DoctorReport>("GET", "/system/doctor"),
+  backups: () => request<Backup[]>("GET", "/system/backups"),
+  createBackup: () => request<Backup>("POST", "/system/backups"),
+  autostart: () => request<AutostartInfo>("GET", "/system/autostart"),
+  autostartEnable: () => request<AutostartInfo>("POST", "/system/autostart/enable"),
+  autostartDisable: () => request<AutostartInfo>("POST", "/system/autostart/disable"),
 };
 
 /** Split an SSE buffer into complete events plus the unfinished remainder. */

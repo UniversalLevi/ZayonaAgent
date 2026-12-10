@@ -222,3 +222,32 @@ zayona uninstall --wipe-data     # also asks to permanently delete data\ (databa
 **Doctor: VRAM headroom** — `zayona doctor` now estimates whether your default model fits in free GPU memory
 (a rough parameter-count-based estimate, e.g. a 4B model needs roughly 3.4 GB), and warns if it looks like
 it won't fit, which usually means slower, partly-CPU inference.
+
+## Dashboard, models & semantic memory (Phase 14)
+
+**Dashboard**: the Settings page now shows live environment checks (the same ones `zayona doctor` reports,
+including GPU/VRAM), backups (list + "Create backup now"), and autostart status with Enable/Disable buttons —
+all previously CLI-only. The sidebar is grouped into Agent / Automation / System sections. The chat header's
+model dropdown already lets you switch a conversation's model on the fly (per-conversation, no restart needed).
+
+**Recommended additional models** for this hardware (RTX 3050 6GB) — pull these only if you want them,
+`qwen3.5:4b` remains the default:
+
+```powershell
+ollama pull qwen2.5-coder:3b   # dedicated coding model (~1.9GB) for heavier dev-agent work
+ollama pull granite4.2:3b      # IBM model purpose-trained for reliable tool-calling (~2.2GB), a fallback
+ollama pull nomic-embed-text   # embedding model used for semantic memory search below (~0.3GB)
+```
+
+Switch models per-conversation from the chat header's dropdown, or set `ZAYONA_DEFAULT_MODEL`.
+
+**Semantic memory search**: when `nomic-embed-text` (or another embedding model — see `ZAYONA_EMBEDDING_MODEL`)
+is installed, every `memory_store` call now also computes and saves an embedding, and `memory_recall`/`/memory?q=`
+blend keyword (FTS5) hits with embedding-similarity hits — so a search for "sea" can surface a memory about
+"the ocean" even with no shared words. This is entirely best-effort: if the embedding model isn't installed or
+Ollama is unreachable, memory works exactly as before (keyword search only, no errors). `zayona doctor` reports
+whether the embedding model is installed. Set `ZAYONA_EMBEDDING_MODEL=` (empty) to disable embeddings entirely.
+
+**Autostart hardening**: the scheduled task now waits 30s after logon before starting (so it doesn't race the
+rest of Windows' startup), and `zayona start`'s existing "already running?" check (now covered by an explicit
+regression test) guarantees autostart never spawns a second backend process alongside a manually-started one.

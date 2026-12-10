@@ -67,16 +67,15 @@ def estimate_vram_check(gpu_csv_line: str, model_name: str) -> Check:
     )
 
 
-def run_checks(settings: Settings, api: ApiClient) -> list[Check]:
-    checks: list[Check] = []
-
+def _check_python() -> Check:
     ver = sys.version_info
     version_text = f"{ver.major}.{ver.minor}.{ver.micro}"
     if ver >= (3, 12):
-        checks.append(Check(OK, "Python", version_text))
-    else:
-        checks.append(Check(FAIL, "Python", version_text, "Python 3.12+ is required."))
+        return Check(OK, "Python", version_text)
+    return Check(FAIL, "Python", version_text, "Python 3.12+ is required.")
 
+
+def _check_data_folder(settings: Settings) -> Check:
     try:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         probe = settings.data_dir / ".write-test"
@@ -84,11 +83,14 @@ def run_checks(settings: Settings, api: ApiClient) -> list[Check]:
         probe.unlink()
         free_gb = shutil.disk_usage(settings.data_dir).free / 1e9
         status = OK if free_gb >= 2 else WARN
-        checks.append(Check(status, "Data folder", f"{settings.data_dir} ({free_gb:.0f} GB free)", "Free up disk space." if status == WARN else ""))
+        return Check(status, "Data folder", f"{settings.data_dir} ({free_gb:.0f} GB free)", "Free up disk space." if status == WARN else "")
     except OSError as e:
-        checks.append(Check(FAIL, "Data folder", f"{settings.data_dir}: {e}", "Set ZAYONA_DATA_DIR to a writable folder."))
+        return Check(FAIL, "Data folder", f"{settings.data_dir}: {e}", "Set ZAYONA_DATA_DIR to a writable folder.")
 
-    # Ollama, checked directly so this works with the backend stopped.
+
+def _check_ollama(settings: Settings) -> list[Check]:
+    # Checked directly (not via the backend) so this works with the backend stopped.
+    checks: list[Check] = []
     try:
         resp = httpx.get(f"{settings.ollama_url}/api/tags", timeout=settings.ollama_timeout_s)
         resp.raise_for_status()
@@ -98,67 +100,109 @@ def run_checks(settings: Settings, api: ApiClient) -> list[Check]:
             checks.append(Check(OK, "Default model", settings.default_model))
         else:
             checks.append(Check(FAIL, "Default model", f"{settings.default_model} is not installed", f"Run: ollama pull {settings.default_model}"))
+        if settings.embedding_model:
+            if settings.embedding_model in names:
+                checks.append(Check(OK, "Embedding model", settings.embedding_model))
+            else:
+                checks.append(Check(
+                    WARN, "Embedding model", f"{settings.embedding_model} is not installed",
+                    f"Semantic memory search is disabled until you run: ollama pull {settings.embedding_model} "
+                    "(keyword search still works without it).",
+                ))
     except (httpx.HTTPError, ValueError, KeyError) as e:
         checks.append(Check(FAIL, "Ollama", f"not reachable at {settings.ollama_url} ({type(e).__name__})", "Start the Ollama app or run: ollama serve"))
+    return checks
 
+
+def _check_gpu(settings: Settings) -> list[Check]:
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=10, check=True,
         ).stdout.strip().splitlines()[0]
-        checks.append(Check(OK, "GPU", _format_gpu_line(out)))
-        checks.append(estimate_vram_check(out, settings.default_model))
+        return [Check(OK, "GPU", _format_gpu_line(out)), estimate_vram_check(out, settings.default_model)]
     except (OSError, subprocess.SubprocessError, IndexError):
-        checks.append(Check(WARN, "GPU", "no NVIDIA GPU visible to nvidia-smi", "Inference would run on the CPU, which is much slower."))
+        return [Check(WARN, "GPU", "no NVIDIA GPU visible to nvidia-smi", "Inference would run on the CPU, which is much slower.")]
 
+
+def _check_backend(settings: Settings, api: ApiClient) -> Check:
     if api.is_up():
         try:
             h = api.health()
-            checks.append(Check(OK, "Backend", f"running, version {h['version']}, port {settings.port}"))
+            return Check(OK, "Backend", f"running, version {h['version']}, port {settings.port}")
         except Exception as e:  # health must never crash the doctor
-            checks.append(Check(WARN, "Backend", f"running but unhealthy: {e}"))
-    else:
-        in_use = False
-        with socket.socket() as s:
-            s.settimeout(0.5)
-            in_use = s.connect_ex((settings.host, settings.port)) == 0
-        if in_use:
-            checks.append(Check(FAIL, "Backend", f"port {settings.port} is used by another program", "Set ZAYONA_PORT to a free port."))
-        else:
-            checks.append(Check(WARN, "Backend", "not running", "Start it with: zayona start"))
+            return Check(WARN, "Backend", f"running but unhealthy: {e}")
+    in_use = False
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        in_use = s.connect_ex((settings.host, settings.port)) == 0
+    if in_use:
+        return Check(FAIL, "Backend", f"port {settings.port} is used by another program", "Set ZAYONA_PORT to a free port.")
+    return Check(WARN, "Backend", "not running", "Start it with: zayona start")
 
-    if settings.db_path.exists():
+
+def _check_database(settings: Settings) -> Check:
+    if not settings.db_path.exists():
+        return Check(OK, "Database", "not created yet (made on first start)")
+    try:
+        con = sqlite3.connect(f"{settings.db_path.as_uri()}?mode=ro", uri=True, timeout=5)
         try:
-            con = sqlite3.connect(f"{settings.db_path.as_uri()}?mode=ro", uri=True, timeout=5)
-            try:
-                result = con.execute("PRAGMA quick_check").fetchone()[0]
-            finally:
-                con.close()
-            checks.append(Check(OK if result == "ok" else FAIL, "Database", f"{settings.db_path.name}: {result}", "" if result == "ok" else "Restore from data/backups."))
-        except sqlite3.Error as e:
-            checks.append(Check(FAIL, "Database", f"{settings.db_path.name}: {e}", "Restore from data/backups."))
-    else:
-        checks.append(Check(OK, "Database", "not created yet (made on first start)"))
+            result = con.execute("PRAGMA quick_check").fetchone()[0]
+        finally:
+            con.close()
+        return Check(OK if result == "ok" else FAIL, "Database", f"{settings.db_path.name}: {result}", "" if result == "ok" else "Restore from data/backups.")
+    except sqlite3.Error as e:
+        return Check(FAIL, "Database", f"{settings.db_path.name}: {e}", "Restore from data/backups.")
 
-    # Playwright / browser automation (optional)
+
+def _check_browser() -> Check:
     from .browser import INSTALL_HINT, playwright_available
-    if playwright_available():
-        try:
-            r = subprocess.run([sys.executable, "-m", "playwright", "install", "--dry-run", "chromium"], capture_output=True, timeout=10)
-            has_chromium = r.returncode == 0 or b"chromium" in (r.stdout + r.stderr).lower()
-        except Exception:
-            has_chromium = False
-        checks.append(Check(OK, "Browser (Playwright)", "installed, Chromium available" if has_chromium else "installed"))
-    else:
-        checks.append(Check(WARN, "Browser (Playwright)", "not installed (optional)",
-                            INSTALL_HINT))
+    if not playwright_available():
+        return Check(WARN, "Browser (Playwright)", "not installed (optional)", INSTALL_HINT)
+    try:
+        r = subprocess.run([sys.executable, "-m", "playwright", "install", "--dry-run", "chromium"], capture_output=True, timeout=10)
+        has_chromium = r.returncode == 0 or b"chromium" in (r.stdout + r.stderr).lower()
+    except Exception:
+        has_chromium = False
+    return Check(OK, "Browser (Playwright)", "installed, Chromium available" if has_chromium else "installed")
 
-    # MCP client (optional)
+
+def _check_mcp() -> Check:
     from .mcpclient import mcp_available
     if mcp_available():
-        checks.append(Check(OK, "MCP client", "installed"))
-    else:
-        checks.append(Check(WARN, "MCP client", "not installed (optional)",
-                            "pip install \"zayona[mcp]\" to connect external MCP servers (zayona mcp add ...)."))
+        return Check(OK, "MCP client", "installed")
+    return Check(WARN, "MCP client", "not installed (optional)",
+                 "pip install \"zayona[mcp]\" to connect external MCP servers (zayona mcp add ...).")
 
-    return checks
+
+def run_checks(settings: Settings, api: ApiClient) -> list[Check]:
+    """Full check list for the `zayona doctor` CLI command: works whether or not the backend is running."""
+    return [
+        _check_python(),
+        _check_data_folder(settings),
+        *_check_ollama(settings),
+        *_check_gpu(settings),
+        _check_backend(settings, api),
+        _check_database(settings),
+        _check_browser(),
+        _check_mcp(),
+    ]
+
+
+def run_checks_in_process(settings: Settings) -> list[Check]:
+    """Same checks, for use from inside the already-running backend (e.g. a REST endpoint).
+
+    Skips the ApiClient-based backend check (which would make a blocking HTTP call to
+    this very process) in favor of a trivial "running" check, since answering this at
+    all proves the backend is up.
+    """
+    return [
+        _check_python(),
+        _check_data_folder(settings),
+        *_check_ollama(settings),
+        *_check_gpu(settings),
+        Check(OK, "Backend", f"running, port {settings.port}"),
+        _check_database(settings),
+        _check_browser(),
+        _check_mcp(),
+    ]

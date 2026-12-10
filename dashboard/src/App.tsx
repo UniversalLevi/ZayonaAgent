@@ -62,17 +62,32 @@ export default function App() {
             </div>
           ))}
         </nav>
-        <nav className="space-y-0.5 border-t border-line p-2" aria-label="Pages">
-          <a href="#/models" className={navClass(route.page === "models")}>Models</a>
-          <a href="#/projects" className={navClass(route.page === "projects")}>Projects</a>
-          <a href="#/tools" className={navClass(route.page === "tools")}>Tools</a>
-          <a href="#/memory" className={navClass(route.page === "memory")}>Memory</a>
-          <a href="#/skills" className={navClass(route.page === "skills")}>Skills</a>
-          <a href="#/tasks" className={navClass(route.page === "tasks")}>Tasks</a>
-          <a href="#/notifications" className={navClass(route.page === "notifications")}>Notifications</a>
-          <a href="#/mcp" className={navClass(route.page === "mcp")}>MCP servers</a>
-          <a href="#/status" className={navClass(route.page === "status")}>Status</a>
-          <a href="#/settings" className={navClass(route.page === "settings")}>Settings</a>
+        <nav className="space-y-3 border-t border-line p-2" aria-label="Pages">
+          <div>
+            <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted/70">Agent</p>
+            <div className="space-y-0.5">
+              <a href="#/models" className={navClass(route.page === "models")}>Models</a>
+              <a href="#/projects" className={navClass(route.page === "projects")}>Projects</a>
+              <a href="#/tools" className={navClass(route.page === "tools")}>Tools</a>
+              <a href="#/memory" className={navClass(route.page === "memory")}>Memory</a>
+            </div>
+          </div>
+          <div>
+            <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted/70">Automation</p>
+            <div className="space-y-0.5">
+              <a href="#/skills" className={navClass(route.page === "skills")}>Skills</a>
+              <a href="#/tasks" className={navClass(route.page === "tasks")}>Scheduled tasks</a>
+              <a href="#/notifications" className={navClass(route.page === "notifications")}>Notifications</a>
+              <a href="#/mcp" className={navClass(route.page === "mcp")}>MCP servers</a>
+            </div>
+          </div>
+          <div>
+            <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted/70">System</p>
+            <div className="space-y-0.5">
+              <a href="#/status" className={navClass(route.page === "status")}>Status</a>
+              <a href="#/settings" className={navClass(route.page === "settings")}>Settings</a>
+            </div>
+          </div>
         </nav>
       </aside>
       {open && <div className="fixed inset-0 z-10 bg-black/50 md:hidden" onClick={() => setOpen(false)} />}

@@ -44,6 +44,10 @@ def _create_args(python_exe: str | None = None, project_dir: Path | None = None)
         "schtasks", "/create", "/tn", TASK_NAME,
         "/tr", _task_command(python_exe, project_dir),
         "/sc", "onlogon", "/rl", "limited", "/f",
+        # A short delay avoids racing the rest of Windows' logon startup (Explorer, network,
+        # Ollama if it also autostarts); `zayona start` is idempotent either way (see below),
+        # this just makes the common case faster and quieter.
+        "/delay", "0000:30",
     ]
 
 

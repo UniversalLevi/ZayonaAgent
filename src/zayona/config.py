@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     browser_allow_local: bool = False  # allow localhost/private addresses (off: protects Zayona itself and your network)
     browser_idle_s: float = Field(default=300.0, gt=0)  # the browser closes itself after this much inactivity
     workspace_dir: Path | None = None  # the only folder file tools may touch (default: <data_dir>/workspace)
+    embedding_model: str = "nomic-embed-text"  # used for semantic memory search; "" disables it
+    embedding_timeout_s: float = Field(default=10.0, gt=0, le=60)
     system_prompt: str = "You are Zayona, a helpful local AI assistant. Be concise and accurate."
 
     @field_validator("host")

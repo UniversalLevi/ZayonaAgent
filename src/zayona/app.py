@@ -21,8 +21,10 @@ from .api_chat import router as chat_router
 from .api_projects import router as projects_router
 from .api_skills import router as skills_router
 from .api_mcp import router as mcp_router
+from .api_system import router as system_router
 from .projects import ProjectManager
 from .browser import BrowserManager, playwright_available
+from .embeddings import try_embed_text
 from .memory import MemoryStore
 from .skills import SkillStore
 from .scheduler import Scheduler, TaskStore
@@ -79,7 +81,11 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
         app.state.chat = ChatService(settings, provider, app.state.session_factory)
         app.state.registry = default_registry()
         app.state.projects = ProjectManager(settings, app.state.session_factory)
-        app.state.memory = MemoryStore(app.state.engine)
+        embedder = None
+        if settings.embedding_model:
+            def embedder(text: str, _settings=settings) -> list[float] | None:
+                return try_embed_text(_settings.ollama_url, _settings.embedding_model, text, _settings.embedding_timeout_s)
+        app.state.memory = MemoryStore(app.state.engine, embedder=embedder, embedding_model=settings.embedding_model or None)
         add_memory_tools(app.state.registry)
         app.state.skills = SkillStore(app.state.engine)
         add_skill_tools(app.state.registry)
@@ -161,6 +167,7 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
     app.include_router(memory_router)
     app.include_router(skills_router)
     app.include_router(mcp_router)
+    app.include_router(system_router)
 
     @app.exception_handler(NotFoundError)
     async def not_found_handler(_request: Request, exc: NotFoundError):

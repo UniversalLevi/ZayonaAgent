@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   api, ApiError, type Health, type MemoryEntry, type ModelsInfo, type ProjectList, type ToolInfo,
   type Skill, type ScheduledTask, type Notification, type McpServer, type McpTool,
+  type DoctorReport, type DoctorCheck, type Backup, type AutostartInfo,
 } from "./api";
 import { formatSize, formatUptime } from "./route";
 
@@ -62,13 +63,128 @@ export function ModelsPage() {
   );
 }
 
-export function SettingsPage() {
+const CHECK_STYLE: Record<DoctorCheck["status"], string> = {
+  ok: "bg-emerald-400/15 text-emerald-300", warn: "bg-amber-400/15 text-amber-300", fail: "bg-red-400/15 text-red-300",
+};
+
+function formatBackupSize(bytes: number): string {
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${(bytes / 1e6).toFixed(1)} MB`;
+}
+
+function DoctorSection() {
+  const { data, error, refresh } = usePoll<DoctorReport>(api.doctor, 0);
+  return (
+    <section>
+      <h2 className="mb-2 text-sm font-semibold text-muted">Environment checks</h2>
+      {error && <Err text={error} />}
+      {data && (
+        <Card>
+          {data.checks.map((c) => (
+            <div key={c.name} className="border-b border-line py-2 text-sm last:border-0">
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-muted">{c.name}</span>
+                <span className="flex items-center gap-2 text-right">
+                  <span className={`rounded px-1.5 py-0.5 text-xs uppercase ${CHECK_STYLE[c.status]}`}>{c.status}</span>
+                  {c.detail}
+                </span>
+              </div>
+              {c.hint && c.status !== "ok" && <p className="mt-1 text-xs text-muted">→ {c.hint}</p>}
+            </div>
+          ))}
+        </Card>
+      )}
+      <button onClick={() => void refresh()} className="mt-2 rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink">Recheck</button>
+    </section>
+  );
+}
+
+function BackupsSection() {
+  const { data, error, refresh } = usePoll<Backup[]>(api.backups, 0);
+  const [msg, setMsg] = useState<string | null>(null);
+  const create = async () => {
+    setMsg("Creating backup...");
+    try { const b = await api.createBackup(); setMsg(`Backup created: ${b.name} (${formatBackupSize(b.size_bytes)}).`); }
+    catch (e) { setMsg(e instanceof ApiError ? e.message : "Failed to create a backup."); }
+    void refresh();
+  };
+  return (
+    <section>
+      <h2 className="mb-2 text-sm font-semibold text-muted">Backups</h2>
+      <p className="mb-3 text-xs text-muted">
+        A backup snapshots the database, workspace and .env into one file under <code>data/backups/</code>.
+        To restore one, stop the backend and run <code>zayona restore &lt;file&gt;</code> from a terminal — restoring
+        replaces the live database, which only the CLI can do safely.
+      </p>
+      {error && <Err text={error} />}
+      {data && data.length === 0 && <p className="text-sm text-muted">No backups yet.</p>}
+      {data && data.length > 0 && (
+        <Card>{data.map((b) => (
+          <Row key={b.name} k={b.name}>{formatBackupSize(b.size_bytes)} · {new Date(b.created_at).toLocaleString()}</Row>
+        ))}</Card>
+      )}
+      <button onClick={() => void create()} className="mt-2 rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink">Create backup now</button>
+      {msg && <p className="mt-2 text-xs text-muted">{msg}</p>}
+    </section>
+  );
+}
+
+function AutostartSection() {
+  const { data, error, refresh } = usePoll<AutostartInfo>(api.autostart, 0);
+  const [msg, setMsg] = useState<string | null>(null);
+  const toggle = async (enable: boolean) => {
+    setMsg("Working...");
+    try { const r = enable ? await api.autostartEnable() : await api.autostartDisable(); setMsg(r.message); }
+    catch (e) { setMsg(e instanceof ApiError ? e.message : "Failed."); }
+    void refresh();
+  };
+  return (
+    <section>
+      <h2 className="mb-2 text-sm font-semibold text-muted">Autostart</h2>
+      <p className="mb-3 text-xs text-muted">Start the Zayona backend automatically when you log in to Windows (Task Scheduler). It never starts a second copy if one is already running.</p>
+      {error && <Err text={error} />}
+      {data && !data.supported && <p className="text-sm text-muted">{data.message}</p>}
+      {data && data.supported && (
+        <Card>
+          <Row k="Status"><Dot ok={data.status === "enabled"} />{data.status}</Row>
+        </Card>
+      )}
+      {data && data.supported && (
+        <div className="mt-2 flex gap-2">
+          <button onClick={() => void toggle(true)} disabled={data.status === "enabled"} className="rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink disabled:opacity-40">Enable</button>
+          <button onClick={() => void toggle(false)} disabled={data.status === "disabled"} className="rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink disabled:opacity-40">Disable</button>
+        </div>
+      )}
+      {msg && <p className="mt-2 text-xs text-muted">{msg}</p>}
+    </section>
+  );
+}
+
+function ConfigSection() {
   const { data, error } = usePoll<Record<string, unknown>>(api.config, 0);
+  const [open, setOpen] = useState(false);
+  return (
+    <section>
+      <button onClick={() => setOpen(!open)} className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-ink">
+        <span className={`inline-block transition-transform ${open ? "rotate-90" : ""}`}>›</span> Configuration (ZAYONA_* env vars)
+      </button>
+      {open && <>
+        <p className="mb-3 text-xs text-muted">Read-only. Change values with environment variables or the .env file, then restart the backend.</p>
+        {error && <Err text={error} />}
+        {data && <Card>{Object.entries(data).map(([k, v]) => <Row key={k} k={`ZAYONA_${k.toUpperCase()}`}><span className="break-all font-mono text-xs">{String(v)}</span></Row>)}</Card>}
+      </>}
+    </section>
+  );
+}
+
+export function SettingsPage() {
   return (
     <Page title="Settings">
-      <p className="mb-4 text-sm text-muted">Read-only. Change values with environment variables (ZAYONA_*) or the .env file, then restart the backend.</p>
-      {error && <Err text={error} />}
-      {data && <Card>{Object.entries(data).map(([k, v]) => <Row key={k} k={`ZAYONA_${k.toUpperCase()}`}><span className="break-all font-mono text-xs">{String(v)}</span></Row>)}</Card>}
+      <div className="space-y-6">
+        <DoctorSection />
+        <BackupsSection />
+        <AutostartSection />
+        <ConfigSection />
+      </div>
     </Page>
   );
 }
@@ -155,6 +271,7 @@ export function MemoryPage() {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-mono text-xs text-accent">{e.key}</span>
                   {e.tags.map((t) => <span key={t} className="rounded bg-raised px-1 py-0.5 text-xs text-muted">{t}</span>)}
+                  {e.has_embedding && <span className="rounded bg-cyan-400/15 px-1 py-0.5 text-xs text-cyan-300" title="Findable by meaning, not just keywords">semantic</span>}
                 </div>
                 <p className="mt-0.5 break-words text-sm">{e.value}</p>
               </div>

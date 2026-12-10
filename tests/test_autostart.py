@@ -16,6 +16,7 @@ def test_create_args_shape():
     assert args[:4] == ["schtasks", "/create", "/tn", autostart.TASK_NAME]
     assert "/tr" in args
     assert "/f" in args  # always replace without prompting
+    assert "/delay" in args  # avoids racing the rest of Windows' logon startup
 
 
 def test_delete_and_query_args_reference_task_name():

@@ -414,7 +414,11 @@ def test_start_status_stop_lifecycle_and_forced_fallback(monkeypatch, tmp_path):
         r = run("start")
         assert r.exit_code == 0 and "started" in r.output, r.output
         assert (tmp_path / "zayona.pid").exists() and (tmp_path / "zayona.token").exists()
+        first_pid = (tmp_path / "zayona.pid").read_text()
+        # Phase 14: autostart (Task Scheduler) runs this same `start` command, possibly
+        # racing a manual start -- it must never spawn a second backend process.
         assert "already running" in run("start").output
+        assert (tmp_path / "zayona.pid").read_text() == first_pid  # same process, not a duplicate
         assert "running" in run("status").output
         r = run("stop")
         assert r.exit_code == 0 and "stopped cleanly" in r.output
@@ -557,12 +561,27 @@ def test_backups_with_none_yet(no_backend_env):
     assert r.exit_code == 0 and "No backups yet" in r.output
 
 
-def test_autostart_commands_report_unsupported_outside_windows(no_backend_env):
+def test_autostart_commands_report_unsupported_on_non_windows(no_backend_env, monkeypatch):
+    monkeypatch.setattr("zayona.autostart.os.name", "posix")
     r = run("autostart")
     assert r.exit_code == 0 and "only available on Windows" in r.output
     for sub in ("enable", "disable", "status"):
         r = run("autostart", sub)
         assert r.exit_code == 1 and "Windows" in r.output
+
+
+def test_autostart_status_reports_disabled_when_no_task_exists(no_backend_env, monkeypatch):
+    # On a real Windows machine with no scheduled task yet, `schtasks /query` exits
+    # non-zero and status() correctly reports "disabled" rather than raising.
+    monkeypatch.setattr("zayona.autostart.os.name", "nt")
+    monkeypatch.setattr(
+        "zayona.autostart.subprocess.run",
+        lambda *a, **k: __import__("subprocess").CompletedProcess(a, 1, stdout="", stderr="ERROR: not found"),
+    )
+    r = run("autostart")
+    assert r.exit_code == 0 and "disabled" in r.output
+    r = run("autostart", "status")
+    assert r.exit_code == 0 and "disabled" in r.output
 
 
 def test_uninstall_stops_backend_and_keeps_data_by_default(no_backend_env):
