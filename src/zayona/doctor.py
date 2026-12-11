@@ -96,12 +96,17 @@ def _check_ollama(settings: Settings) -> list[Check]:
         resp.raise_for_status()
         names = [m["name"] for m in resp.json().get("models", [])]
         checks.append(Check(OK, "Ollama", f"reachable, {len(names)} model(s)"))
-        if settings.default_model in names:
+        def installed(requested: str) -> bool:
+            # Ollama returns an explicit `:latest` tag from /api/tags even when
+            # the user configured the conventional untagged model name.
+            return any(name == requested or name.startswith(requested + ":") for name in names)
+
+        if installed(settings.default_model):
             checks.append(Check(OK, "Default model", settings.default_model))
         else:
             checks.append(Check(FAIL, "Default model", f"{settings.default_model} is not installed", f"Run: ollama pull {settings.default_model}"))
         if settings.embedding_model:
-            if settings.embedding_model in names:
+            if installed(settings.embedding_model):
                 checks.append(Check(OK, "Embedding model", settings.embedding_model))
             else:
                 checks.append(Check(

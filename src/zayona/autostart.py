@@ -37,8 +37,6 @@ def _task_command(python_exe: str | None = None, project_dir: Path | None = None
     py = python_exe or sys.executable
     proj = project_dir or _project_dir()
     # `python -m zayona` is the backend entry point; the CLI lives in zayona.cli.
-    # Using the former here would keep this command running as the foreground server
-    # and would never execute the `start` subcommand.
     return f'cmd /c cd /d "{proj}" && "{py}" -m zayona.cli start'
 
 

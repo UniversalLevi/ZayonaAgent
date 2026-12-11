@@ -122,12 +122,12 @@ export default function ChatView({ routeId, models, onChanged }: Props) {
   const empty = messages.length === 0 && !live;
   return (
     <div className="flex h-full flex-col" onKeyDown={(e) => e.key === "Escape" && busy && stop()}>
-      <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2.5 pl-14 md:pl-4">
+      <header className="glass flex flex-wrap items-center gap-3 rounded-none border-x-0 border-t-0 px-4 py-2.5 pl-14 md:pl-4">
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
         <label className="flex items-center gap-2 text-xs text-muted">
           Model
           <select value={model} onChange={(e) => void changeModel(e.target.value)} disabled={busy}
-            className="rounded-md border border-line bg-raised px-2 py-1 text-ink">
+            className="rounded-md border border-line bg-raised px-2 py-1 text-ink focus:border-accent focus:outline-none">
             <option value="">{models ? `${models.default_model} (default)` : "default"}</option>
             {models?.models.filter((m) => m.name !== models.default_model).map((m) => <option key={m.name} value={m.name}>{m.name}</option>)}
           </select>
@@ -140,16 +140,18 @@ export default function ChatView({ routeId, models, onChanged }: Props) {
           <input type="checkbox" checked={tools} onChange={(e) => toggleTools(e.target.checked)} disabled={busy} className="accent-cyan-400" />
           Tools
         </label>
-        {convId && <button onClick={() => setShowRuns(!showRuns)} className="rounded-md border border-line px-2 py-1 text-xs text-muted hover:text-ink">History</button>}
+        {convId && <button onClick={() => setShowRuns(!showRuns)} className="rounded-md border border-line px-2 py-1 text-xs text-muted transition-colors hover:border-accent/50 hover:text-ink">History</button>}
       </header>
 
       {showRuns && convId && <RunsPanel conversationId={convId} tick={runsTick} />}
       <div className="flex-1 overflow-y-auto" aria-live="polite">
         <div className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6">
-          {loading && <p className="text-sm text-muted">Loading...</p>}
+          {loading && <p className="flex items-center gap-2 text-sm text-muted"><span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-line border-t-accent" aria-hidden />Loading...</p>}
           {empty && !loading && !error && (
-            <div className="pt-24 text-center">
-              <div className="text-2xl font-semibold tracking-tight"><span className="text-accent">Zayona</span></div>
+            <div className="animate-in pt-20 text-center">
+              <div className="text-3xl font-semibold tracking-tight">
+                <span className="bg-gradient-to-r from-accent to-accent2 bg-clip-text text-transparent">Zayona</span>
+              </div>
               <p className="mt-2 text-sm text-muted">Local model, local data. Ask anything.</p>
             </div>
           )}
@@ -158,7 +160,7 @@ export default function ChatView({ routeId, models, onChanged }: Props) {
           {approval && <ApprovalCard a={approval} onAnswer={(v) => void answer(v)} />}
           {live && <Bubble role="assistant" text={live.answer} thinking={live.thinking} pending />}
           {notice && <p className="text-xs text-muted">{notice}</p>}
-          {error && <p role="alert" className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
+          {error && <p role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
           <div ref={bottom} />
         </div>
       </div>
@@ -167,10 +169,10 @@ export default function ChatView({ routeId, models, onChanged }: Props) {
         <div className="mx-auto flex max-w-3xl items-end gap-2">
           <textarea ref={box} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey} rows={Math.min(8, Math.max(1, input.split("\n").length))}
             placeholder="Message Zayona...  (Enter to send, Shift+Enter for a new line)" aria-label="Message"
-            className="min-h-[2.75rem] flex-1 resize-none rounded-xl border border-line bg-panel px-3.5 py-2.5 text-sm placeholder:text-muted" />
+            className="glass min-h-[2.75rem] flex-1 resize-none px-3.5 py-2.5 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
           {busy
-            ? <button onClick={stop} className="h-11 rounded-xl border border-red-400/50 px-4 text-sm text-red-300 hover:bg-red-500/10" title="Stop (Esc)">Stop</button>
-            : <button onClick={() => void send()} disabled={!input.trim()} className="h-11 rounded-xl bg-accent px-4 text-sm font-medium text-bg disabled:opacity-40">Send</button>}
+            ? <button onClick={stop} className="h-11 rounded-xl border border-red-400/50 px-4 text-sm text-red-300 transition-colors hover:bg-red-500/10" title="Stop (Esc)">Stop</button>
+            : <button onClick={() => void send()} disabled={!input.trim()} className="glow-accent h-11 rounded-xl bg-accent px-4 text-sm font-medium text-bg transition-opacity disabled:opacity-40">Send</button>}
         </div>
       </div>
     </div>
@@ -179,11 +181,11 @@ export default function ChatView({ routeId, models, onChanged }: Props) {
 
 function Bubble({ role, text, thinking, pending }: { role: string; text: string; thinking?: string; pending?: boolean }) {
   if (role === "user") {
-    return <div className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-raised px-4 py-2.5 text-sm">{text}</div>;
+    return <div className="animate-in ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-raised px-4 py-2.5 text-sm shadow-sm">{text}</div>;
   }
   return (
-    <div className="max-w-full text-sm">
-      {thinking && <details open className="mb-2 rounded-md border border-line px-3 py-2 text-xs italic text-muted"><summary className="cursor-pointer not-italic">Thinking</summary><div className="mt-1 whitespace-pre-wrap">{thinking}</div></details>}
+    <div className="animate-in max-w-full text-sm">
+      {thinking && <details open className="mb-2 rounded-xl border border-line bg-panel/60 px-3 py-2 text-xs italic text-muted"><summary className="cursor-pointer not-italic">Thinking</summary><div className="mt-1 whitespace-pre-wrap">{thinking}</div></details>}
       {text ? <Markdown text={text} /> : pending && !thinking ? <span className="text-muted">Thinking<span className="animate-pulse">...</span></span> : null}
       {pending && text && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent align-middle" />}
     </div>
@@ -196,9 +198,9 @@ const STATE_STYLE: Record<Activity["state"], string> = {
 
 function ActivityList({ items }: { items: Activity[] }) {
   return (
-    <ul className="space-y-1.5 text-xs">
+    <ul className="animate-in space-y-1.5 text-xs">
       {items.map((a) => (
-        <li key={a.callId} className="rounded-md border border-line bg-panel px-3 py-2">
+        <li key={a.callId} className="glass px-3 py-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className={`font-mono ${STATE_STYLE[a.state]}`}>{a.name}</span>
             <span className="truncate font-mono text-muted">{JSON.stringify(a.args).slice(0, 120)}</span>
@@ -215,15 +217,15 @@ function ApprovalCard({ a, onAnswer }: { a: Approval; onAnswer: (approve: boolea
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
   return (
-    <div role="alertdialog" aria-label="Approval needed" className="rounded-xl border border-amber-400/50 bg-amber-400/10 p-4 text-sm">
+    <div role="alertdialog" aria-label="Approval needed" className="animate-in rounded-xl border border-amber-400/50 bg-amber-400/10 p-4 text-sm shadow-[0_0_24px_-6px_rgba(251,191,36,0.3)]">
       <p className="font-medium text-amber-200">The agent wants to: {a.summary}</p>
       <p className="mt-1 text-xs text-muted">Permission: {a.category} · it is denied automatically after {a.timeout_s} s</p>
       {a.preview
         ? <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-bg p-2 text-xs">{a.preview.split("\n").map((l, i) => <div key={i} className={l.startsWith("+") ? "text-emerald-300" : l.startsWith("-") ? "text-red-300" : "text-muted"}>{l || " "}</div>)}</pre>
         : <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-bg p-2 text-xs">{JSON.stringify(a.arguments, null, 2)}</pre>}
       <div className="mt-3 flex gap-2">
-        <button ref={ref} onClick={() => onAnswer(true)} className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-bg">Approve</button>
-        <button onClick={() => onAnswer(false)} className="rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-raised">Deny</button>
+        <button ref={ref} onClick={() => onAnswer(true)} className="glow-accent rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-bg">Approve</button>
+        <button onClick={() => onAnswer(false)} className="rounded-lg border border-line px-3 py-1.5 text-sm transition-colors hover:bg-raised">Deny</button>
       </div>
     </div>
   );

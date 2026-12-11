@@ -38,6 +38,12 @@ export interface ScheduledTask {
 }
 export interface Notification { id: number; kind: string; title: string; body: string; read: boolean; created_at: string }
 
+export interface FileEntry { name: string; is_dir: boolean; size: number | null; modified_at: string }
+export interface FileTree { path: string; entries: FileEntry[] }
+export interface FileContent { path: string; content: string; size: number; modified_at: string }
+export interface BrowserSession { url: string; title: string | null; status: "active" | "closed"; approved_hosts: string[] }
+export interface BrowserSessions { available: boolean; unavailable_reason: string | null; sessions: BrowserSession[] }
+
 export interface McpServer {
   id: string; name: string; command: string; args: string[]; env: Record<string, string>;
   enabled: boolean; status: "connecting" | "connected" | "error" | "disconnected";
@@ -138,6 +144,10 @@ export const api = {
   autostart: () => request<AutostartInfo>("GET", "/system/autostart"),
   autostartEnable: () => request<AutostartInfo>("POST", "/system/autostart/enable"),
   autostartDisable: () => request<AutostartInfo>("POST", "/system/autostart/disable"),
+
+  fileTree: (path = "") => request<FileTree>("GET", `/filesystem/tree?path=${encodeURIComponent(path)}`),
+  fileContent: (path: string) => request<FileContent>("GET", `/filesystem/file?path=${encodeURIComponent(path)}`),
+  browserSessions: () => request<BrowserSessions>("GET", "/browser/sessions"),
 };
 
 /** Split an SSE buffer into complete events plus the unfinished remainder. */

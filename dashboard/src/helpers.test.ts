@@ -24,15 +24,16 @@ describe("parseSSE", () => {
 
 describe("routes", () => {
   it("parses pages and chats", () => {
-    expect(parseRoute("")).toEqual({ page: "chat", id: null });
+    expect(parseRoute("")).toEqual({ page: "overview" });
+    expect(parseRoute("#/chat")).toEqual({ page: "chat", id: null });
     expect(parseRoute("#/c/abc-123")).toEqual({ page: "chat", id: "abc-123" });
     expect(parseRoute("#/models")).toEqual({ page: "models" });
     expect(parseRoute("#/status")).toEqual({ page: "status" });
-    expect(parseRoute("#/nonsense")).toEqual({ page: "chat", id: null });
+    expect(parseRoute("#/nonsense")).toEqual({ page: "overview" });
   });
   it("round-trips ids", () => {
     expect(parseRoute(chatHref("a b/c"))).toEqual({ page: "chat", id: "a b/c" });
-    expect(chatHref(null)).toBe("#/");
+    expect(chatHref(null)).toBe("#/chat");
   });
 });
 

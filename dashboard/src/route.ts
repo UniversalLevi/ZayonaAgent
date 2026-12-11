@@ -1,14 +1,18 @@
-export type Route = { page: "chat"; id: string | null } | { page: "models" | "status" | "settings" | "tools" | "projects" | "memory" | "skills" | "tasks" | "notifications" | "mcp" };
+type SimplePage = "overview" | "models" | "status" | "settings" | "tools" | "projects" | "memory" | "skills" | "tasks" | "notifications" | "mcp" | "filesystem" | "browser";
+const SIMPLE_PAGES: SimplePage[] = ["overview", "models", "status", "settings", "tools", "projects", "memory", "skills", "tasks", "notifications", "mcp", "filesystem", "browser"];
+
+export type Route = { page: "chat"; id: string | null } | { page: SimplePage };
 
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#\/?/, "").split("?")[0];
   const [first, second] = path.split("/");
   if (first === "c" && second) return { page: "chat", id: decodeURIComponent(second) };
-  if (first === "models" || first === "status" || first === "settings" || first === "tools" || first === "projects" || first === "memory" || first === "skills" || first === "tasks" || first === "notifications" || first === "mcp") return { page: first };
-  return { page: "chat", id: null };
+  if (first === "chat") return { page: "chat", id: null };
+  if ((SIMPLE_PAGES as string[]).includes(first)) return { page: first as SimplePage };
+  return { page: "overview" };
 }
 
-export const chatHref = (id: string | null) => (id ? `#/c/${encodeURIComponent(id)}` : "#/");
+export const chatHref = (id: string | null) => (id ? `#/c/${encodeURIComponent(id)}` : "#/chat");
 
 export function titleFrom(text: string): string {
   const one = text.replace(/\s+/g, " ").trim();

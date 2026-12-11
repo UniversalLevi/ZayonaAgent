@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import {
   api, ApiError, type Health, type MemoryEntry, type ModelsInfo, type ProjectList, type ToolInfo,
   type Skill, type ScheduledTask, type Notification, type McpServer, type McpTool,
-  type DoctorReport, type DoctorCheck, type Backup, type AutostartInfo,
+  type DoctorReport, type DoctorCheck, type Backup, type AutostartInfo, type BrowserSessions,
 } from "./api";
-import { formatSize, formatUptime } from "./route";
+import { chatHref, formatSize, formatUptime } from "./route";
+import type { Conversation, FileEntry } from "./api";
 
 function usePoll<T>(fn: () => Promise<T>, ms: number) {
   const [data, setData] = useState<T | null>(null);
@@ -17,11 +18,39 @@ function usePoll<T>(fn: () => Promise<T>, ms: number) {
   return { data, error, refresh };
 }
 
-const Page = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <div className="h-full overflow-y-auto"><div className="mx-auto max-w-3xl px-4 py-6 pl-14 md:pl-4">
-    <h1 className="mb-5 text-lg font-semibold">{title}</h1>{children}</div></div>
+const Page = ({ title, description, actions, children }: { title: string; description?: string; actions?: React.ReactNode; children: React.ReactNode }) => (
+  <div className="h-full overflow-y-auto"><div className="mx-auto max-w-4xl animate-in px-4 py-6 pl-14 md:pl-6">
+    <div className="mb-5 flex items-start justify-between gap-4">
+      <div>
+        <h1 className="text-lg font-semibold tracking-tight">{title}</h1>
+        {description && <p className="mt-1 text-sm text-muted">{description}</p>}
+      </div>
+      {actions && <div className="flex shrink-0 gap-2">{actions}</div>}
+    </div>
+    {children}</div></div>
 );
-const Card = ({ children }: { children: React.ReactNode }) => <div className="rounded-xl border border-line bg-panel p-4">{children}</div>;
+const Card = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => <div className={`glass p-4 ${className}`}>{children}</div>;
+const Pill = ({ children, tone = "neutral" }: { children: React.ReactNode; tone?: "neutral" | "ok" | "warn" | "bad" | "accent" }) => {
+  const styles = {
+    neutral: "bg-raised text-muted", ok: "bg-emerald-400/15 text-emerald-300", warn: "bg-amber-400/15 text-amber-300",
+    bad: "bg-red-400/15 text-red-300", accent: "bg-accent/15 text-accent",
+  } as const;
+  return <span className={`rounded-full px-2 py-0.5 text-xs ${styles[tone]}`}>{children}</span>;
+};
+const Btn = ({ children, onClick, variant = "default", disabled, title }: { children: React.ReactNode; onClick?: () => void; variant?: "default" | "primary" | "danger"; disabled?: boolean; title?: string }) => {
+  const styles = {
+    default: "border border-line text-muted hover:border-accent/40 hover:bg-raised hover:text-ink glow-accent",
+    primary: "border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 glow-accent",
+    danger: "border border-line text-muted hover:border-red-400/40 hover:bg-red-400/10 hover:text-red-300",
+  } as const;
+  return <button onClick={onClick} disabled={disabled} title={title} className={`rounded-lg px-3 py-1.5 text-sm transition disabled:cursor-not-allowed disabled:opacity-40 ${styles[variant]}`}>{children}</button>;
+};
+const Empty = ({ children }: { children: React.ReactNode }) => (
+  <div className="glass flex flex-col items-center justify-center gap-1 px-4 py-10 text-center">
+    <p className="text-sm text-muted">{children}</p>
+  </div>
+);
+const Spinner = () => <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-line border-t-accent align-[-2px]" aria-hidden />;
 const Err = ({ text }: { text: string }) => <p role="alert" className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">{text}</p>;
 const Dot = ({ ok }: { ok: boolean }) => <span className={`mr-2 inline-block h-2 w-2 rounded-full ${ok ? "bg-emerald-400" : "bg-red-400"}`} />;
 const Row = ({ k, children }: { k: string; children: React.ReactNode }) => (
@@ -31,12 +60,16 @@ const Row = ({ k, children }: { k: string; children: React.ReactNode }) => (
 export function StatusPage() {
   const { data: h, error, refresh } = usePoll<Health>(api.health, 5000);
   const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const act = async (fn: () => Promise<unknown>, done: string) => {
-    setMsg("Working..."); try { await fn(); setMsg(done); } catch (e) { setMsg(e instanceof ApiError ? e.message : "Failed."); } void refresh();
+    setBusy(true); setMsg(null);
+    try { await fn(); setMsg(done); } catch (e) { setMsg(e instanceof ApiError ? e.message : "Failed."); }
+    setBusy(false); void refresh();
   };
   return (
-    <Page title="Status">
+    <Page title="Status" description="Live health of the backend, database and local model runtime.">
       {error && <Err text={error} />}
+      {!h && !error && <Empty><Spinner /> Checking status…</Empty>}
       {h && <Card>
         <Row k="Backend"><Dot ok={h.status === "ok"} />{h.status} · v{h.version} · up {formatUptime(h.uptime_s)}</Row>
         <Row k="Database"><Dot ok={h.database.ok} />{h.database.ok ? "ok" : "error"}</Row>
@@ -44,8 +77,8 @@ export function StatusPage() {
         <Row k="Default model"><Dot ok={h.ollama.default_model_installed} />{h.ollama.default_model}{h.ollama.default_model_installed ? "" : " (not installed)"}</Row>
       </Card>}
       <div className="mt-4 flex flex-wrap gap-2">
-        <button onClick={() => void act(() => api.loadModel(), "Model loaded into memory.")} className="rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-raised">Load model</button>
-        <button onClick={() => void act(() => api.unloadModel(), "Model unloaded from memory.")} className="rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-raised">Unload model</button>
+        <Btn onClick={() => void act(() => api.loadModel(), "Model loaded into memory.")} disabled={busy}>Load model</Btn>
+        <Btn onClick={() => void act(() => api.unloadModel(), "Model unloaded from memory.")} disabled={busy}>Unload model</Btn>
       </div>
       {msg && <p className="mt-3 text-sm text-muted">{msg}</p>}
     </Page>
@@ -55,10 +88,13 @@ export function StatusPage() {
 export function ModelsPage() {
   const { data, error } = usePoll<ModelsInfo>(api.models, 0);
   return (
-    <Page title="Models">
+    <Page title="Models" description="Models available through your local Ollama install.">
       {error && <Err text={error} />}
-      {data && <Card>{data.models.length === 0 ? <p className="text-sm text-muted">No models installed. Run: ollama pull {data.default_model}</p>
-        : data.models.map((m) => <Row key={m.name} k={m.name}>{formatSize(m.size_bytes)}{m.name === data.default_model && <span className="ml-2 rounded bg-accent/15 px-1.5 py-0.5 text-xs text-accent">default</span>}</Row>)}</Card>}
+      {!data && !error && <Empty><Spinner /> Loading models…</Empty>}
+      {data && data.models.length === 0 && <Empty>No models installed. Run: ollama pull {data.default_model}</Empty>}
+      {data && data.models.length > 0 && <Card>{data.models.map((m) => (
+        <Row key={m.name} k={m.name}>{formatSize(m.size_bytes)}{m.name === data.default_model && <Pill tone="accent">default</Pill>}</Row>
+      ))}</Card>}
     </Page>
   );
 }
@@ -93,7 +129,7 @@ function DoctorSection() {
           ))}
         </Card>
       )}
-      <button onClick={() => void refresh()} className="mt-2 rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink">Recheck</button>
+      <div className="mt-2"><Btn onClick={() => void refresh()}>Recheck</Btn></div>
     </section>
   );
 }
@@ -116,13 +152,13 @@ function BackupsSection() {
         replaces the live database, which only the CLI can do safely.
       </p>
       {error && <Err text={error} />}
-      {data && data.length === 0 && <p className="text-sm text-muted">No backups yet.</p>}
+      {data && data.length === 0 && <Empty>No backups yet.</Empty>}
       {data && data.length > 0 && (
         <Card>{data.map((b) => (
           <Row key={b.name} k={b.name}>{formatBackupSize(b.size_bytes)} · {new Date(b.created_at).toLocaleString()}</Row>
         ))}</Card>
       )}
-      <button onClick={() => void create()} className="mt-2 rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink">Create backup now</button>
+      <div className="mt-2"><Btn onClick={() => void create()}>Create backup now</Btn></div>
       {msg && <p className="mt-2 text-xs text-muted">{msg}</p>}
     </section>
   );
@@ -150,8 +186,8 @@ function AutostartSection() {
       )}
       {data && data.supported && (
         <div className="mt-2 flex gap-2">
-          <button onClick={() => void toggle(true)} disabled={data.status === "enabled"} className="rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink disabled:opacity-40">Enable</button>
-          <button onClick={() => void toggle(false)} disabled={data.status === "disabled"} className="rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink disabled:opacity-40">Disable</button>
+          <Btn onClick={() => void toggle(true)} disabled={data.status === "enabled"}>Enable</Btn>
+          <Btn onClick={() => void toggle(false)} disabled={data.status === "disabled"}>Disable</Btn>
         </div>
       )}
       {msg && <p className="mt-2 text-xs text-muted">{msg}</p>}
@@ -192,13 +228,14 @@ export function SettingsPage() {
 export function ToolsPage() {
   const { data, error } = usePoll<ToolInfo[]>(api.tools, 0);
   return (
-    <Page title="Tools">
-      <p className="mb-4 text-sm text-muted">What the agent can do when Tools is switched on in a chat. Anything other than reading asks for your approval every time. File tools only touch the workspace folder.</p>
+    <Page title="Tools" description="What the agent can do when Tools is switched on in a chat. Anything other than reading asks for your approval every time. File tools only touch the workspace folder.">
       {error && <Err text={error} />}
-      {data && <Card>{data.map((t) => (
+      {!data && !error && <Empty><Spinner /> Loading tools…</Empty>}
+      {data && data.length === 0 && <Empty>No tools registered.</Empty>}
+      {data && data.length > 0 && <Card>{data.map((t) => (
         <Row key={t.name} k={t.name}>
           <span className="text-muted">{t.description}</span>
-          <span className={`ml-2 rounded px-1.5 py-0.5 text-xs ${t.requires_approval ? "bg-amber-400/15 text-amber-300" : "bg-emerald-400/15 text-emerald-300"}`}>{t.category}{t.requires_approval ? " · asks first" : ""}</span>
+          <Pill tone={t.requires_approval ? "warn" : "ok"}>{t.category}{t.requires_approval ? " · asks first" : ""}</Pill>
         </Row>
       ))}</Card>}
     </Page>
@@ -215,21 +252,22 @@ export function ProjectsPage() {
     void refresh();
   };
   return (
-    <Page title="Projects">
-      <p className="mb-4 text-sm text-muted">The folder the agent's file and developer tools work in. Only you can change this; the model cannot. Changes are backed up in <code>.zayona-backups</code> inside the project.</p>
+    <Page title="Projects" description="The folder the agent's file and developer tools work in. Only you can change this; the model cannot. Changes are backed up in .zayona-backups inside the project.">
       {error && <Err text={error} />}
-      {data && <Card>{data.projects.map((p) => (
+      {!data && !error && <Empty><Spinner /> Loading projects…</Empty>}
+      {data && data.projects.length === 0 && <Empty>No projects yet — add a folder below.</Empty>}
+      {data && data.projects.length > 0 && <Card>{data.projects.map((p) => (
         <Row key={p.name} k={p.name}>
           <span className="break-all font-mono text-xs">{p.path}</span>
-          {p.active ? <span className="ml-2 rounded bg-accent/15 px-1.5 py-0.5 text-xs text-accent">active</span>
-            : <button onClick={() => void act(() => api.useProject(p.name))} className="ml-2 rounded border border-line px-1.5 py-0.5 text-xs hover:bg-raised">Use</button>}
+          {p.active ? <Pill tone="accent">active</Pill>
+            : <button onClick={() => void act(() => api.useProject(p.name))} className="ml-2 rounded border border-line px-1.5 py-0.5 text-xs transition-colors hover:border-accent/40 hover:bg-raised">Use</button>}
           {p.name !== "default" && <button onClick={() => { if (window.confirm(`Forget project "${p.name}"? Its folder is not touched.`)) void act(() => api.removeProject(p.name)); }} className="ml-1 rounded px-1.5 py-0.5 text-xs text-muted hover:text-red-300">Remove</button>}
         </Row>
       ))}</Card>}
       <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (path.trim()) void act(() => api.addProject(path.trim())); }}>
         <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="Folder path, e.g. C:\\Users\\you\\code\\my-repo" aria-label="Project folder"
-          className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
-        <button className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-bg disabled:opacity-40" disabled={!path.trim()}>Add</button>
+          className="glass min-w-0 flex-1 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
+        <Btn variant="primary" disabled={!path.trim()}>Add</Btn>
       </form>
       {msg && <p role="alert" className="mt-3 text-sm text-red-300">{msg}</p>}
     </Page>
@@ -255,22 +293,21 @@ export function MemoryPage() {
   }
 
   return (
-    <Page title="Memory">
-      <p className="mb-4 text-sm text-muted">Facts and preferences the agent has stored. Each entry is injected into the system prompt so the model can recall it automatically.</p>
+    <Page title="Memory" description="Facts and preferences the agent has stored. Each entry is injected into the system prompt so the model can recall it automatically.">
       <div className="mb-3 flex gap-2">
         <input value={q} onChange={(e) => { setQ(e.target.value); load(e.target.value); }}
           placeholder="Search…" aria-label="Search memories"
-          className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+          className="glass min-w-0 flex-1 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
       </div>
-      {entries.length === 0 && <p className="text-sm text-muted">No memories stored yet.</p>}
+      {entries.length === 0 && <Empty>No memories stored yet.</Empty>}
       {entries.length > 0 && (
-        <div className="rounded-lg border border-line divide-y divide-line">
+        <div className="glass divide-y divide-line">
           {entries.map((e) => (
             <div key={e.key} className="flex items-start gap-3 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-mono text-xs text-accent">{e.key}</span>
-                  {e.tags.map((t) => <span key={t} className="rounded bg-raised px-1 py-0.5 text-xs text-muted">{t}</span>)}
+                  {e.tags.map((t) => <Pill key={t}>{t}</Pill>)}
                   {e.has_embedding && <span className="rounded bg-cyan-400/15 px-1 py-0.5 text-xs text-cyan-300" title="Findable by meaning, not just keywords">semantic</span>}
                 </div>
                 <p className="mt-0.5 break-words text-sm">{e.value}</p>
@@ -290,14 +327,14 @@ export function MemoryPage() {
       }}>
         <div className="flex gap-2">
           <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="Key (e.g. user_name)" aria-label="Memory key"
-            className="w-48 shrink-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+            className="glass w-48 shrink-0 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
           <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Value" aria-label="Memory value"
-            className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+            className="glass min-w-0 flex-1 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
         </div>
         <div className="flex gap-2">
           <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="Tags (comma-separated, optional)" aria-label="Tags"
-            className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
-          <button className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-bg disabled:opacity-40" disabled={!key.trim() || !value.trim()}>Save</button>
+            className="glass min-w-0 flex-1 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
+          <Btn variant="primary" disabled={!key.trim() || !value.trim()}>Save</Btn>
         </div>
       </form>
       {msg && <p role="alert" className="mt-2 text-sm">{msg}</p>}
@@ -322,11 +359,10 @@ export function SkillsPage() {
   }
 
   return (
-    <Page title="Skills">
-      <p className="mb-4 text-sm text-muted">Reusable prompt templates. Ask the agent to "use skill &lt;name&gt;" or set a scheduled task to run one.</p>
-      {skills.length === 0 && <p className="text-sm text-muted">No skills saved yet.</p>}
+    <Page title="Skills" description={'Reusable prompt templates. Ask the agent to "use skill <name>" or set a scheduled task to run one.'}>
+      {skills.length === 0 && <Empty>No skills saved yet.</Empty>}
       {skills.length > 0 && (
-        <div className="rounded-lg border border-line divide-y divide-line">
+        <div className="glass divide-y divide-line">
           {skills.map((s) => (
             <div key={s.id} className="flex items-start gap-3 px-3 py-2">
               <div className="min-w-0 flex-1">
@@ -351,14 +387,14 @@ export function SkillsPage() {
       }}>
         <div className="flex gap-2">
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name (e.g. daily-standup)" aria-label="Skill name"
-            className="w-56 shrink-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+            className="glass w-56 shrink-0 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
           <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Description (optional)" aria-label="Skill description"
-            className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+            className="glass min-w-0 flex-1 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
         </div>
         <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Instructions the agent should follow when this skill is loaded"
           aria-label="Skill prompt" rows={3}
-          className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
-        <button className="w-fit rounded-lg bg-accent px-3 py-2 text-sm font-medium text-bg disabled:opacity-40" disabled={!name.trim() || !prompt.trim()}>Save</button>
+          className="glass w-full px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
+        <Btn variant="primary" disabled={!name.trim() || !prompt.trim()}>Save</Btn>
       </form>
       {msg && <p role="alert" className="mt-2 text-sm">{msg}</p>}
     </Page>
@@ -386,21 +422,20 @@ export function TasksPage() {
   }
 
   return (
-    <Page title="Scheduled tasks">
-      <p className="mb-4 text-sm text-muted">Fire an agent prompt automatically. A scheduled run has no one to approve its actions, so write-tools and commands are auto-denied — keep scheduled prompts read-only (summaries, checks, reports).</p>
-      {tasks.length === 0 && <p className="text-sm text-muted">No scheduled tasks yet.</p>}
+    <Page title="Scheduled tasks" description="Fire an agent prompt automatically. A scheduled run has no one to approve its actions, so write-tools and commands are auto-denied — keep scheduled prompts read-only (summaries, checks, reports).">
+      {tasks.length === 0 && <Empty>No scheduled tasks yet.</Empty>}
       {tasks.length > 0 && (
-        <div className="rounded-lg border border-line divide-y divide-line">
+        <div className="glass divide-y divide-line">
           {tasks.map((t) => (
             <div key={t.id} className="flex items-start gap-3 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className={`inline-block h-2 w-2 rounded-full ${t.enabled ? "bg-emerald-400" : "bg-muted"}`} />
+                  <Dot ok={t.enabled} />
                   <span className="font-mono text-xs text-accent">{t.name}</span>
                   <span className="text-xs text-muted">
                     {t.schedule_type === "interval" ? `every ${t.interval_s}s` : t.schedule_type === "daily" ? `daily at ${t.time_of_day}` : `once at ${t.run_at}`}
                   </span>
-                  {t.last_status && <span className={`rounded px-1.5 py-0.5 text-xs ${t.last_status === "completed" ? "bg-emerald-400/15 text-emerald-300" : "bg-red-400/15 text-red-300"}`}>{t.last_status}</span>}
+                  {t.last_status && <Pill tone={t.last_status === "completed" ? "ok" : "bad"}>{t.last_status}</Pill>}
                 </div>
                 <p className="mt-0.5 break-words text-sm text-muted">{t.prompt}</p>
                 {t.last_result && <p className="mt-0.5 break-words text-xs text-muted">Last: {t.last_result}</p>}
@@ -427,23 +462,23 @@ export function TasksPage() {
       }}>
         <div className="flex gap-2">
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Task name"
-            className="w-48 shrink-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+            className="glass w-48 shrink-0 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
           <select value={scheduleType} onChange={(e) => setScheduleType(e.target.value as "interval" | "daily")} aria-label="Schedule type"
-            className="rounded-lg border border-line bg-panel px-3 py-2 text-sm">
+            className="glass px-3 py-2 text-sm focus:border-accent/50 focus:outline-none">
             <option value="interval">Every N seconds</option>
             <option value="daily">Daily at</option>
           </select>
           {scheduleType === "interval"
             ? <input value={intervalS} onChange={(e) => setIntervalS(e.target.value)} placeholder="3600" aria-label="Interval seconds" type="number"
-                className="w-28 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+                className="glass w-28 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
             : <input value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value)} placeholder="09:00" aria-label="Time of day" type="time"
-                className="w-32 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />}
+                className="glass w-32 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />}
         </div>
         <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="What should the agent do? (read-only prompts work best)"
           aria-label="Task prompt" rows={2}
-          className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+          className="glass w-full px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
         {skills.length > 0 && <p className="text-xs text-muted">Tip: load a skill by naming it in the prompt, e.g. "Use skill {skills[0].name}."</p>}
-        <button className="w-fit rounded-lg bg-accent px-3 py-2 text-sm font-medium text-bg disabled:opacity-40" disabled={!name.trim() || !prompt.trim()}>Schedule</button>
+        <Btn variant="primary" disabled={!name.trim() || !prompt.trim()}>Schedule</Btn>
       </form>
       {msg && <p role="alert" className="mt-2 text-sm">{msg}</p>}
     </Page>
@@ -464,15 +499,14 @@ export function NotificationsPage() {
   useEffect(() => { void api.markAllNotificationsRead(); }, []);
 
   return (
-    <Page title="Notifications">
-      <p className="mb-4 text-sm text-muted">Results from scheduled tasks and other background events.</p>
-      {notes.length === 0 && <p className="text-sm text-muted">No notifications yet.</p>}
+    <Page title="Notifications" description="Results from scheduled tasks and other background events.">
+      {notes.length === 0 && <Empty>No notifications yet.</Empty>}
       {notes.length > 0 && (
-        <div className="rounded-lg border border-line divide-y divide-line">
+        <div className="glass divide-y divide-line">
           {notes.map((n) => (
             <div key={n.id} className="px-3 py-2">
               <div className="flex items-center gap-2">
-                <span className={`rounded px-1.5 py-0.5 text-xs ${n.kind === "task_error" ? "bg-red-400/15 text-red-300" : "bg-emerald-400/15 text-emerald-300"}`}>{n.kind}</span>
+                <Pill tone={n.kind === "task_error" ? "bad" : "ok"}>{n.kind}</Pill>
                 <span className="text-sm font-medium">{n.title}</span>
                 <span className="ml-auto text-xs text-muted">{new Date(n.created_at).toLocaleString()}</span>
               </div>
@@ -485,10 +519,10 @@ export function NotificationsPage() {
   );
 }
 
-function statusColor(status: McpServer["status"]): string {
-  if (status === "connected") return "bg-emerald-400/15 text-emerald-300";
-  if (status === "error") return "bg-red-400/15 text-red-300";
-  return "bg-raised text-muted";
+function statusTone(status: McpServer["status"]): "ok" | "bad" | "neutral" {
+  if (status === "connected") return "ok";
+  if (status === "error") return "bad";
+  return "neutral";
 }
 
 export function McpPage() {
@@ -514,20 +548,15 @@ export function McpPage() {
   }
 
   return (
-    <Page title="MCP servers">
-      <p className="mb-4 text-sm text-muted">
-        Connect external MCP (Model Context Protocol) servers to give the agent more tools — launched as
-        subprocesses over stdio, so anything you add here runs on your machine with your permissions. Every
-        MCP tool call always asks for your approval first, since it's code you didn't write.
-      </p>
-      {servers.length === 0 && <p className="text-sm text-muted">No MCP servers connected yet.</p>}
+    <Page title="MCP servers" description="Connect external MCP (Model Context Protocol) servers to give the agent more tools — launched as subprocesses over stdio, so anything you add here runs on your machine with your permissions. Every MCP tool call always asks for your approval first, since it's code you didn't write.">
+      {servers.length === 0 && <Empty>No MCP servers connected yet.</Empty>}
       {servers.length > 0 && (
-        <div className="rounded-lg border border-line divide-y divide-line">
+        <div className="glass divide-y divide-line">
           {servers.map((s) => (
             <div key={s.id} className="px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-xs text-accent">{s.name}</span>
-                <span className={`rounded px-1.5 py-0.5 text-xs ${statusColor(s.status)}`}>{s.status}</span>
+                <Pill tone={statusTone(s.status)}>{s.status}</Pill>
                 <span className="text-xs text-muted">{[s.command, ...s.args].join(" ")}</span>
                 <div className="ml-auto flex gap-1">
                   <button onClick={() => act(api.reconnectMcpServer(s.id), "Reconnected.")}
@@ -560,15 +589,192 @@ export function McpPage() {
       }}>
         <div className="flex gap-2">
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Server name"
-            className="w-40 shrink-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+            className="glass w-40 shrink-0 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
           <input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="Command (e.g. python, npx)" aria-label="Command"
-            className="w-48 shrink-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+            className="glass w-48 shrink-0 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
           <input value={args} onChange={(e) => setArgs(e.target.value)} placeholder="Arguments (space-separated)" aria-label="Arguments"
-            className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm placeholder:text-muted" />
+            className="glass min-w-0 flex-1 px-3 py-2 text-sm placeholder:text-muted focus:border-accent/50 focus:outline-none" />
         </div>
-        <button className="w-fit rounded-lg bg-accent px-3 py-2 text-sm font-medium text-bg disabled:opacity-40" disabled={!name.trim() || !command.trim()}>Connect</button>
+        <Btn variant="primary" disabled={!name.trim() || !command.trim()}>Connect</Btn>
       </form>
       {msg && <p role="alert" className="mt-2 text-sm">{msg}</p>}
+    </Page>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Overview (home)
+// ---------------------------------------------------------------------------
+
+export function OverviewPage({ conversations }: { conversations: Conversation[] }) {
+  const { data: doctor } = usePoll<DoctorReport>(api.doctor, 0);
+  const { data: models } = usePoll<ModelsInfo>(api.models, 0);
+  const { data: tasks } = usePoll<ScheduledTask[]>(api.tasks, 0);
+  const { data: notifs } = usePoll<Notification[]>(() => api.notifications(), 0);
+
+  const hour = new Date().getHours();
+  const greeting = hour < 5 ? "Still up" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const recent = [...conversations].slice(0, 5);
+  const activeTasks = (tasks ?? []).filter((t) => t.enabled);
+  const unread = (notifs ?? []).filter((n) => !n.read).slice(0, 5);
+  const worstTone = doctor?.worst === "fail" ? "bad" : doctor?.worst === "warn" ? "warn" : "ok";
+
+  return (
+    <Page title={`${greeting}.`} description="Your Zayona workstation, at a glance.">
+      <div className="grid gap-4 md:grid-cols-3">
+        <Card className="md:col-span-2">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm text-muted">Active model</p>
+              <p className="mt-0.5 text-xl font-semibold">{models?.default_model ?? "—"}</p>
+            </div>
+            <Pill tone={worstTone as "ok" | "warn" | "bad"}>{doctor ? `system ${doctor.worst}` : "checking…"}</Pill>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <a href={chatHref(null)}><Btn variant="primary">+ New chat</Btn></a>
+            <a href="#/models"><Btn>Switch model</Btn></a>
+            <a href="#/settings"><Btn>Environment checks</Btn></a>
+          </div>
+        </Card>
+        <Card>
+          <p className="mb-2 text-sm text-muted">Quick actions</p>
+          <div className="flex flex-col gap-1.5">
+            <a href="#/skills" className="rounded-md px-2 py-1 text-sm hover:bg-raised">Run a skill →</a>
+            <a href="#/tasks" className="rounded-md px-2 py-1 text-sm hover:bg-raised">Schedule a task →</a>
+            <a href="#/mcp" className="rounded-md px-2 py-1 text-sm hover:bg-raised">Connect an MCP server →</a>
+            <a href="#/filesystem" className="rounded-md px-2 py-1 text-sm hover:bg-raised">Browse workspace files →</a>
+          </div>
+        </Card>
+      </div>
+
+      <div className="mt-4 grid gap-4 md:grid-cols-2">
+        <Card>
+          <p className="mb-2 text-sm font-medium">Recent conversations</p>
+          {recent.length === 0 && <p className="text-sm text-muted">No conversations yet — start one above.</p>}
+          {recent.map((c) => (
+            <a key={c.id} href={chatHref(c.id)} className="block truncate rounded-md px-2 py-1.5 text-sm hover:bg-raised" title={c.title}>{c.title}</a>
+          ))}
+        </Card>
+        <Card>
+          <p className="mb-2 text-sm font-medium">Active automations</p>
+          {activeTasks.length === 0 && <p className="text-sm text-muted">No scheduled tasks enabled. <a href="#/tasks" className="text-accent hover:underline">Create one</a>.</p>}
+          {activeTasks.slice(0, 5).map((t) => (
+            <div key={t.id} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm">
+              <span className="truncate">{t.name}</span>
+              <Pill tone="accent">{t.schedule_type}</Pill>
+            </div>
+          ))}
+        </Card>
+      </div>
+
+      <div className="mt-4">
+        <Card>
+          <p className="mb-2 text-sm font-medium">Recent notifications</p>
+          {unread.length === 0 && <p className="text-sm text-muted">Nothing new.</p>}
+          {unread.map((n) => (
+            <div key={n.id} className="border-b border-line py-2 text-sm last:border-0">
+              <p className="font-medium">{n.title}</p>
+              <p className="text-muted">{n.body}</p>
+            </div>
+          ))}
+        </Card>
+      </div>
+    </Page>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Filesystem
+// ---------------------------------------------------------------------------
+
+function formatEntrySize(size: number | null): string {
+  if (size == null) return "";
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function FilesystemPage() {
+  const [path, setPath] = useState("");
+  const [entries, setEntries] = useState<FileEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<{ path: string; content: string } | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+
+  const load = useCallback(async (p: string) => {
+    setError(null); setSelected(null); setFileError(null);
+    try { setEntries((await api.fileTree(p)).entries); setPath(p); }
+    catch (e) { setError(e instanceof ApiError ? e.message : "Could not list that folder."); }
+  }, []);
+  useEffect(() => { void load(""); }, [load]);
+
+  const open = async (entry: FileEntry, base: string) => {
+    const full = base ? `${base}/${entry.name}` : entry.name;
+    if (entry.is_dir) { void load(full); return; }
+    setFileError(null); setSelected(null);
+    try { setSelected(await api.fileContent(full)); }
+    catch (e) { setFileError(e instanceof ApiError ? e.message : "Could not open that file."); }
+  };
+
+  const crumbs = path ? path.split("/") : [];
+
+  return (
+    <Page title="Filesystem" description="Browse the active project's workspace — the same folder the agent's file tools can read and edit.">
+      <div className="mb-3 flex flex-wrap items-center gap-1 text-sm text-muted">
+        <button onClick={() => void load("")} className="rounded px-1.5 py-0.5 hover:bg-raised hover:text-ink">workspace</button>
+        {crumbs.map((part, i) => (
+          <span key={i} className="flex items-center gap-1">
+            <span>/</span>
+            <button onClick={() => void load(crumbs.slice(0, i + 1).join("/"))} className="rounded px-1.5 py-0.5 hover:bg-raised hover:text-ink">{part}</button>
+          </span>
+        ))}
+      </div>
+      {error && <Err text={error} />}
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card>
+          {entries && entries.length === 0 && <p className="text-sm text-muted">Empty folder.</p>}
+          {entries && entries.map((e) => (
+            <button key={e.name} onClick={() => void open(e, path)} className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-raised">
+              <span className="truncate">{e.is_dir ? "📁" : "📄"} {e.name}</span>
+              <span className="shrink-0 text-xs text-muted">{formatEntrySize(e.size)}</span>
+            </button>
+          ))}
+          {!entries && !error && <p className="text-sm text-muted">Loading…</p>}
+        </Card>
+        <Card>
+          {fileError && <Err text={fileError} />}
+          {!selected && !fileError && <p className="text-sm text-muted">Select a file to preview it here.</p>}
+          {selected && (
+            <>
+              <p className="mb-2 truncate font-mono text-xs text-muted">{selected.path}</p>
+              <pre className="max-h-[60vh] overflow-auto rounded-lg border border-line bg-[#070a12] p-3 text-xs"><code>{selected.content}</code></pre>
+            </>
+          )}
+        </Card>
+      </div>
+    </Page>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Browser
+// ---------------------------------------------------------------------------
+
+export function BrowserPage() {
+  const { data, error } = usePoll<BrowserSessions>(api.browserSessions, 3000);
+  return (
+    <Page title="Browser" description="Live state of Zayona's browser-automation tool — at most one page at a time, used by the agent for web tasks you've approved.">
+      {error && <Err text={error} />}
+      {data && !data.available && <Empty>{data.unavailable_reason ?? "Browser automation isn't available."}</Empty>}
+      {data && data.available && data.sessions.length === 0 && <Empty>No active browser session. One will appear here when the agent opens a page.</Empty>}
+      {data && data.available && data.sessions.map((s, i) => (
+        <Card key={i}>
+          <Row k="URL"><span className="break-all">{s.url}</span></Row>
+          <Row k="Title">{s.title ?? "—"}</Row>
+          <Row k="Status"><Pill tone={s.status === "active" ? "ok" : "neutral"}>{s.status}</Pill></Row>
+          {s.approved_hosts.length > 0 && <Row k="Approved hosts">{s.approved_hosts.join(", ")}</Row>}
+        </Card>
+      ))}
     </Page>
   );
 }

@@ -17,7 +17,9 @@ from . import __version__
 from .agent import AgentService
 from .api_agent import router as agent_router
 from .api_memory import router as memory_router
+from .api_browser import router as browser_router
 from .api_chat import router as chat_router
+from .api_filesystem import router as filesystem_router
 from .api_projects import router as projects_router
 from .api_skills import router as skills_router
 from .api_mcp import router as mcp_router
@@ -74,6 +76,7 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
         setup_logging(settings)
         app.state.started_at = time.time()
         log.info("Zayona %s starting on %s:%s", __version__, settings.host, settings.port)
+        settings.workspace.mkdir(parents=True, exist_ok=True)  # the default project's folder must exist up front
         app.state.engine = init_database(settings)  # raises, leaving the file untouched, if corrupt
         app.state.session_factory = sessionmaker(app.state.engine, expire_on_commit=False)
         app.state.settings = settings
@@ -168,6 +171,8 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
     app.include_router(skills_router)
     app.include_router(mcp_router)
     app.include_router(system_router)
+    app.include_router(filesystem_router)
+    app.include_router(browser_router)
 
     @app.exception_handler(NotFoundError)
     async def not_found_handler(_request: Request, exc: NotFoundError):
