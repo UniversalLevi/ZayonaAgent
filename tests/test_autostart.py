@@ -8,7 +8,7 @@ from zayona import autostart
 
 def test_task_command_uses_cd_and_python_executable():
     cmd = autostart._task_command(python_exe=r"C:\venv\Scripts\python.exe", project_dir=Path(r"C:\zayona"))
-    assert cmd == 'cmd /c cd /d "C:\\zayona" && "C:\\venv\\Scripts\\python.exe" -m zayona start'
+    assert cmd == 'cmd /c cd /d "C:\\zayona" && "C:\\venv\\Scripts\\python.exe" -m zayona.cli start'
 
 
 def test_create_args_shape():

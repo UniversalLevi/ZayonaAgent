@@ -30,13 +30,16 @@ def _project_dir() -> Path:
 def _task_command(python_exe: str | None = None, project_dir: Path | None = None) -> str:
     """The single command line Task Scheduler will run at logon.
 
-    Runs `python -m zayona start` from the project folder (via `cmd /c cd /d ...`) so
+    Runs `python -m zayona.cli start` from the project folder (via `cmd /c cd /d ...`) so
     it picks up the same .env/data folder as a manually-started backend, and detaches
     immediately since `start` itself backgrounds the real server process.
     """
     py = python_exe or sys.executable
     proj = project_dir or _project_dir()
-    return f'cmd /c cd /d "{proj}" && "{py}" -m zayona start'
+    # `python -m zayona` is the backend entry point; the CLI lives in zayona.cli.
+    # Using the former here would keep this command running as the foreground server
+    # and would never execute the `start` subcommand.
+    return f'cmd /c cd /d "{proj}" && "{py}" -m zayona.cli start'
 
 
 def _create_args(python_exe: str | None = None, project_dir: Path | None = None) -> list[str]:
