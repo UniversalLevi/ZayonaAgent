@@ -5,6 +5,7 @@ import { chatHref, titleFrom } from "./route";
 import Markdown from "./Markdown";
 
 interface Activity { callId: string; name: string; args: Record<string, unknown>; state: "running" | "waiting" | "ok" | "error" | "denied"; output?: string }
+interface TurnInfo { thinking: string; durationS: number; tokens?: number; tokensPerS?: number; stopped?: string | null; steps?: number }
 type Approval = Extract<ChatEvent, { type: "approval_required" }>;
 
 interface Props { routeId: string | null; models: ModelsInfo | null; onChanged: () => void }
@@ -23,10 +24,12 @@ export default function ChatView({ routeId, models, onChanged }: Props) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [live, setLive] = useState<{ answer: string; thinking: string } | null>(null);
+  const [lastTurn, setLastTurn] = useState<TurnInfo | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const abort = useRef<AbortController | null>(null);
+  const cancelRequested = useRef(false);
   const bottom = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
 
@@ -55,7 +58,12 @@ export default function ChatView({ routeId, models, onChanged }: Props) {
   const send = async () => {
     const text = input.trim();
     if (!text || busy) return;
-    setInput(""); setError(null); setNotice(null); setBusy(true); setActivity([]); setApproval(null);
+    setInput(""); setError(null); setNotice(null); setBusy(true); setActivity([]); setApproval(null); setLastTurn(null); cancelRequested.current = false;
+    let capturedThinking = "";
+    let capturedStats: { tokens?: number; tokens_per_s?: number; duration_s?: number } | undefined;
+    let capturedStopped: string | null | undefined;
+    let capturedSteps: number | undefined;
+    const turnStarted = performance.now();
     let id = convId;
     try {
       if (!id) {
@@ -80,7 +88,8 @@ export default function ChatView({ routeId, models, onChanged }: Props) {
         else if (ev.type === "tool_result") setActivity((a) => a.map((x) => x.callId === ev.call_id ? { ...x, state: ev.ok ? "ok" : ev.status === "denied" ? "denied" : "error", output: ev.output } : x));
         else if (ev.type === "done" && ev.stopped === "max_steps") setNotice("The agent reached its step limit.");
         if (ev.type === "token") setLive((l) => l && { ...l, answer: l.answer + ev.content });
-        else if (ev.type === "thinking") setLive((l) => l && { ...l, thinking: l.thinking + ev.content });
+        else if (ev.type === "thinking") { capturedThinking += ev.content; setLive((l) => l && { ...l, thinking: l.thinking + ev.content }); }
+        else if (ev.type === "done") { capturedStats = ev.stats; capturedStopped = ev.stopped; capturedSteps = ev.steps; }
         else if (ev.type === "start" && ev.dropped_messages) setNotice(`${ev.dropped_messages} older message(s) left out to fit the context window.`);
         else if (ev.type === "error") setError(ev.message + (ev.partial_saved ? " (the part generated so far was saved)" : ""));
       }, ctl.signal, tools);
@@ -88,6 +97,7 @@ export default function ChatView({ routeId, models, onChanged }: Props) {
       if (!(e instanceof DOMException && e.name === "AbortError")) setError(e instanceof ApiError ? e.message : "The reply failed.");
     } finally {
       abort.current = null;
+      setLastTurn({ thinking: capturedThinking, durationS: capturedStats?.duration_s ?? Math.round((performance.now() - turnStarted) / 10) / 100, tokens: capturedStats?.tokens, tokensPerS: capturedStats?.tokens_per_s, stopped: capturedStopped ?? (cancelRequested.current ? "cancelled" : null), steps: capturedSteps });
       setLive(null); setApproval(null); setRunsTick((n) => n + 1);
       await load(id);   // show exactly what the server saved (including partial replies)
       setBusy(false); onChanged(); box.current?.focus();
@@ -96,6 +106,7 @@ export default function ChatView({ routeId, models, onChanged }: Props) {
 
   const stop = () => {
     if (!abort.current || !convId) return;
+    cancelRequested.current = true;
     void api.cancel(convId).catch(() => {});
     abort.current.abort();
   };
@@ -156,6 +167,7 @@ export default function ChatView({ routeId, models, onChanged }: Props) {
             </div>
           )}
           {messages.map((m, i) => <Bubble key={i} role={m.role} text={m.content} />)}
+          {lastTurn && <TurnSummary info={lastTurn} />}
           {activity.length > 0 && <ActivityList items={activity} />}
           {approval && <ApprovalCard a={approval} onAnswer={(v) => void answer(v)} />}
           {live && <Bubble role="assistant" text={live.answer} thinking={live.thinking} pending />}
@@ -190,6 +202,20 @@ function Bubble({ role, text, thinking, pending }: { role: string; text: string;
       {pending && text && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent align-middle" />}
     </div>
   );
+}
+
+function TurnSummary({ info }: { info: TurnInfo }) {
+  const details = [
+    info.tokens ? `${info.tokens.toLocaleString()} tokens` : null,
+    info.tokensPerS ? `${info.tokensPerS.toFixed(1)} tok/s` : null,
+    `${info.durationS.toFixed(2)}s`,
+    info.steps ? `${info.steps} steps` : null,
+    info.stopped ? `stopped: ${info.stopped}` : "completed",
+  ].filter(Boolean).join(" · ");
+  return <div className="rounded-lg border border-line/70 bg-panel/40 px-3 py-2 text-[11px] text-muted">
+    {info.thinking && <details className="mb-1"><summary className="cursor-pointer text-accent">Model thinking</summary><div className="mt-1 whitespace-pre-wrap">{info.thinking}</div></details>}
+    <span>{details}</span>
+  </div>;
 }
 
 const STATE_STYLE: Record<Activity["state"], string> = {

@@ -91,26 +91,111 @@ def start():
         console.print(f"Zayona backend is already running at {where}")
 
 
-@app.command()
+webui_app = typer.Typer(help="Manage Open WebUI, Zayona's chat frontend.", invoke_without_command=True)
+app.add_typer(webui_app, name="webui")
+
+
+@webui_app.callback()
+def webui_root(ctx: typer.Context):
+    if ctx.invoked_subcommand is None:
+        webui_status()
+
+
+@webui_app.command("install-help")
+def webui_install_help():
+    """Print exact steps to install Open WebUI safely, in its own virtual environment."""
+    console.print(
+        "Open WebUI pins exact versions of fastapi/pydantic/starlette/uvicorn/httpx that conflict "
+        "with Zayona's own -- installing it into Zayona's .venv (or your global Python, if that's "
+        "also where 'zayona' resolves from) will silently downgrade and can break Zayona's backend. "
+        "Give it a separate virtual environment instead:\n"
+    )
+    console.print(
+        "  py -3.12 -m venv ..\\zayona-webui-venv\n"
+        "  ..\\zayona-webui-venv\\Scripts\\pip install open-webui\n"
+        "  ..\\zayona-webui-venv\\Scripts\\open-webui.exe serve --port 8766\n"
+    )
+    console.print(
+        "That last line is what `zayona webui start` runs for you automatically once "
+        "..\\zayona-webui-venv\\Scripts is on your PATH (or set ZAYONA_OPEN_WEBUI_EXE to its "
+        "full path). Leave Zayona's own .venv untouched."
+    )
+
+
+@webui_app.command("start")
 @cli_command
-def dashboard(
-    open_browser: bool = typer.Option(True, "--open/--no-open", help="Open the dashboard in your browser."),
+def webui_start(
+    open_browser: bool = typer.Option(True, "--open/--no-open", help="Open Open WebUI in your browser."),
 ):
-    """Open the web dashboard (starts the backend if needed)."""
+    """Start Open WebUI and the Zayona backend it talks to.
+
+    Open WebUI must be installed in its OWN virtual environment (never Zayona's .venv -- see
+    `zayona webui install-help` or the README) because it pins conflicting dependency versions.
+    """
     import webbrowser
 
+    from . import webui as webui_mod
+
     settings = load_settings()
-    if not (settings.dashboard_dir / "index.html").is_file():
-        raise CliError(
-            f"The dashboard has not been built yet ({settings.dashboard_dir}). "
-            "Build it with: cd dashboard; npm install; npm run build"
-        )
-    api = ApiClient(settings)
-    start_backend(settings, api)
-    url = f"http://{settings.host}:{settings.port}/"
-    console.print(f"Dashboard: {url}")
+    start_backend(settings, ApiClient(settings))
+    try:
+        started, pid = webui_mod.start(settings)
+    except webui_mod.WebUIError as e:
+        raise CliError(str(e)) from None
+    url = f"http://127.0.0.1:{settings.webui_port}/"
+    if started:
+        console.print(f"Open WebUI started (PID {pid}) at {url}")
+    else:
+        console.print(f"Open WebUI is already running at {url}")
+    console.print(
+        "First time only: open Admin Panel -> Settings -> Functions in Open WebUI and import "
+        "openwebui/zayona_pipe.py, then pick \"Zayona Agent\" as your model to chat through the agent "
+        "(tools, approvals, memory and skills). Without that, Open WebUI's own Ollama connection works "
+        "for plain chat but skips Zayona entirely."
+    )
     if open_browser and not webbrowser.open(url):
         console.print("[yellow]Could not open a browser automatically; open the address above yourself.[/yellow]")
+
+
+@webui_app.command("stop")
+@cli_command
+def webui_stop():
+    """Stop Open WebUI (leaves the Zayona backend running; use `zayona stop` for that)."""
+    from . import webui as webui_mod
+
+    settings = load_settings()
+    try:
+        result = webui_mod.stop(settings)
+    except webui_mod.WebUIError as e:
+        raise CliError(str(e)) from None
+    console.print(
+        {"not running": "Open WebUI is not running.", "stopped": "Open WebUI stopped cleanly.",
+         "forced": "Open WebUI did not exit in time and was force-stopped."}[result]
+    )
+
+
+@webui_app.command("status")
+@cli_command
+def webui_status():
+    """Show whether Open WebUI is installed and running."""
+    from . import webui as webui_mod
+
+    settings = load_settings()
+    st = webui_mod.status(settings)
+    if not st.installed:
+        if settings.open_webui_exe:
+            console.print(
+                f"[yellow]ZAYONA_OPEN_WEBUI_EXE is set to '{settings.open_webui_exe}', but that "
+                "file doesn't exist.[/yellow] Fix the path, or unset it to fall back to PATH."
+            )
+        else:
+            console.print("[yellow]Open WebUI is not installed (or not found).[/yellow] Run: zayona webui install-help")
+        return
+    console.print(f"Will launch: {st.exe}")
+    if st.running:
+        console.print(f"Open WebUI: [green]running[/green] at {st.url}")
+    else:
+        console.print("Open WebUI: [red]not running[/red]. Start it with: zayona webui start")
 
 
 @app.command()
@@ -203,6 +288,64 @@ def projects_use(name: str = typer.Argument(...)):
 def projects_remove(name: str = typer.Argument(...)):
     """Forget a project (its folder is not touched)."""
     _print_projects(ApiClient(load_settings()).remove_project(name))
+
+
+memory_app = typer.Typer(help="Facts and preferences the agent has stored.", invoke_without_command=True)
+app.add_typer(memory_app, name="memory")
+
+
+def _print_memory(entries: list[dict]) -> None:
+    table = _table("Key", "Value", "Tags")
+    for e in entries:
+        value = e["value"] if len(e["value"]) <= 80 else e["value"][:77] + "..."
+        table.add_row(e["key"], value, ", ".join(e["tags"]))
+    console.print(table)
+
+
+@memory_app.callback()
+@cli_command
+def memory_list(ctx: typer.Context, tag: str = typer.Option("", "--tag", help="Only entries with this tag.")):
+    """List stored memories."""
+    if ctx.invoked_subcommand is None:
+        _print_memory(ApiClient(load_settings()).memory_list(tag))
+
+
+@memory_app.command("search")
+@cli_command
+def memory_search(query: str = typer.Argument(...)):
+    """Search memories (keyword + semantic, if an embedding model is configured)."""
+    _print_memory(ApiClient(load_settings()).memory_search(query))
+
+
+@memory_app.command("show")
+@cli_command
+def memory_show(key: str = typer.Argument(...)):
+    """Show one memory's full value."""
+    e = ApiClient(load_settings()).memory_get(key)
+    console.print(f"[bold]{e['key']}[/bold]  {', '.join(e['tags'])}")
+    console.print(e["value"])
+
+
+@memory_app.command("add")
+@cli_command
+def memory_add(
+    key: str = typer.Argument(..., help="Short, unique key (e.g. user_name)."),
+    value: str = typer.Argument(..., help="The value to remember."),
+    tags: str = typer.Option("", "--tags", help="Comma-separated tags."),
+):
+    """Save (or overwrite) a memory."""
+    api = ApiClient(load_settings())
+    tag_list = [t.strip() for t in tags.split(",") if t.strip()]
+    e = api.memory_set(key, value, tag_list)
+    console.print(f"Saved memory '{e['key']}'.")
+
+
+@memory_app.command("remove")
+@cli_command
+def memory_remove(key: str = typer.Argument(...)):
+    """Delete a memory."""
+    ApiClient(load_settings()).memory_delete(key)
+    console.print(f"Removed memory '{key}'.")
 
 
 skills_app = typer.Typer(help="Reusable prompt templates the agent can load by name.", invoke_without_command=True)

@@ -85,7 +85,10 @@ def test_restore_missing_file_raises(settings, tmp_path):
 def test_restore_preserves_env_file_when_present(settings, tmp_path, monkeypatch):
     env_file = tmp_path / "project.env"
     env_file.write_text("ZAYONA_PORT=9000")
-    monkeypatch.setitem(settings.model_config, "env_file", str(env_file))
+    # settings._env_file_used (set from the real _env_file kwarg Settings() was built with) is
+    # what backuprestore reads -- not the class-level model_config default -- so a test settings
+    # instance needs it set explicitly to simulate "this run really does have a project .env".
+    settings._env_file_used = str(env_file)
 
     backup_path = create_backup(settings)
     info = inspect_backup(backup_path)

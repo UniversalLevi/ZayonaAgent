@@ -1,4 +1,5 @@
-from zayona.doctor import OK, WARN, estimate_model_vram_gb, estimate_vram_check, parse_gpu_csv_line
+from zayona.config import Settings
+from zayona.doctor import OK, WARN, _check_webui, estimate_model_vram_gb, estimate_vram_check, parse_gpu_csv_line
 
 
 def test_parse_gpu_csv_line():
@@ -34,3 +35,29 @@ def test_estimate_vram_check_ok_when_size_cannot_be_estimated():
     check = estimate_vram_check("RTX 3050, 6144, 1024", "my-custom-model")
     assert check.status == OK
     assert "could not estimate" in check.detail
+
+
+def test_check_webui_warns_when_not_installed(tmp_path, monkeypatch):
+    from zayona import webui as webui_mod
+    monkeypatch.setattr(webui_mod, "installed", lambda s=None: False)
+    settings = Settings(data_dir=tmp_path, _env_file=None)
+    c = _check_webui(settings)
+    assert c.status == WARN and "not installed" in c.detail and "install-help" in c.hint
+
+
+def test_check_webui_warns_when_installed_but_not_running(tmp_path, monkeypatch):
+    from zayona import webui as webui_mod
+    monkeypatch.setattr(webui_mod, "installed", lambda s=None: True)
+    monkeypatch.setattr(webui_mod, "is_up", lambda s: False)
+    settings = Settings(data_dir=tmp_path, _env_file=None)
+    c = _check_webui(settings)
+    assert c.status == WARN and "not running" in c.detail
+
+
+def test_check_webui_ok_when_running(tmp_path, monkeypatch):
+    from zayona import webui as webui_mod
+    monkeypatch.setattr(webui_mod, "installed", lambda s=None: True)
+    monkeypatch.setattr(webui_mod, "is_up", lambda s: True)
+    settings = Settings(data_dir=tmp_path, _env_file=None, webui_port=9191)
+    c = _check_webui(settings)
+    assert c.status == OK and "9191" in c.detail

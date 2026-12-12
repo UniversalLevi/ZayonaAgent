@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse
 
-from pydantic import Field, field_validator
+from pydantic import Field, PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -20,11 +20,22 @@ def _project_root() -> Path | None:
 _ROOT = _project_root()
 DEFAULT_DATA_DIR = (_ROOT / "data") if _ROOT else (Path.home() / ".zayona")
 ENV_FILE = str(_ROOT / ".env") if _ROOT else ".env"
-DEFAULT_DASHBOARD_DIR = (_ROOT / "dashboard" / "dist") if _ROOT else (Path.home() / ".zayona" / "dashboard")
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="ZAYONA_", env_file=ENV_FILE, extra="ignore")
+
+    # model_config["env_file"] is a CLASS attribute, shared by every instance -- it never reflects
+    # a per-instance `_env_file=None` override (used by tests to isolate from the real project's
+    # .env). This records what THIS instance actually resolved to, so code that needs the real
+    # answer (e.g. backuprestore.py deciding whether to bundle a .env) reads the instance, not the
+    # class default.
+    _env_file_used: str | None = PrivateAttr(default=None)
+
+    def __init__(self, **data):
+        env_file = data.get("_env_file", self.model_config.get("env_file"))
+        super().__init__(**data)
+        self._env_file_used = str(env_file) if env_file else None
 
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1024, le=65535)
@@ -37,7 +48,6 @@ class Settings(BaseSettings):
 
     data_dir: Path = DEFAULT_DATA_DIR
     log_level: str = "INFO"
-    dashboard_dir: Path = DEFAULT_DASHBOARD_DIR
 
     # Generation
     generation_timeout_s: float = Field(default=300, gt=0, le=3600)
@@ -60,6 +70,14 @@ class Settings(BaseSettings):
     embedding_model: str = "nomic-embed-text"  # used for semantic memory search; "" disables it
     embedding_timeout_s: float = Field(default=10.0, gt=0, le=60)
     system_prompt: str = "You are Zayona, a helpful local AI assistant. Be concise and accurate."
+
+    # Open WebUI (the dashboard's replacement chat frontend)
+    webui_port: int = Field(default=8766, ge=1024, le=65535)
+    webui_data_dir: Path | None = None  # default: <data_dir>/webui
+    # Full path to open-webui's executable in its OWN virtual environment (e.g.
+    # C:\...\zayona-webui-venv\Scripts\open-webui.exe). Set this if it isn't on PATH, or to be
+    # explicit about which install `zayona webui start` launches -- see `zayona webui install-help`.
+    open_webui_exe: Path | None = None
 
     @field_validator("host")
     @classmethod
@@ -113,6 +131,10 @@ class Settings(BaseSettings):
     @property
     def backup_dir(self) -> Path:
         return self.data_dir / "backups"
+
+    @property
+    def webui_dir(self) -> Path:
+        return self.webui_data_dir or self.data_dir / "webui"
 
 
 @lru_cache

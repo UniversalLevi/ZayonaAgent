@@ -551,3 +551,38 @@ async def test_timeout_and_disconnect_also_release_upstream(service):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert provider.open_streams == 0 and svc._current is None
+
+
+# ---- list_models' timeout: a chat turn must tolerate Ollama being briefly busy -----------
+
+
+async def test_list_models_default_uses_a_generous_timeout_not_the_short_liveness_one(tmp_path):
+    """chat.py's prepare() calls list_models() with no args before every real turn. If this used
+    the short ollama_timeout_s (meant for "is Ollama even reachable"), a request that's merely
+    slow to answer because Ollama is mid-inference gets misreported as "Ollama stopped
+    responding" -- exactly the bug a 6 GB GPU under load hits on every single turn.
+    """
+    captured = {}
+
+    def handler(request):
+        captured["timeout"] = request.extensions.get("timeout")
+        return httpx.Response(200, json={"models": []})
+
+    provider = provider_for(handler, tmp_path)
+    await provider.list_models()
+    assert captured["timeout"]["read"] >= 30.0
+
+
+async def test_list_models_quick_keeps_the_short_liveness_timeout(tmp_path):
+    """Health checks (doctor, startup probes) want a fast "is it even there" answer, so quick=True
+    keeps using settings.ollama_timeout_s.
+    """
+    captured = {}
+
+    def handler(request):
+        captured["timeout"] = request.extensions.get("timeout")
+        return httpx.Response(200, json={"models": []})
+
+    provider = provider_for(handler, tmp_path)
+    await provider.list_models(quick=True)
+    assert captured["timeout"]["read"] == provider._short

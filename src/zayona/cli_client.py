@@ -117,6 +117,23 @@ class ApiClient:
     def shutdown(self, token: str) -> None:
         self._request("POST", "/admin/shutdown", headers={"X-Zayona-Token": token})
 
+    # ---- memory ---------------------------------------------------------------------------
+
+    def memory_list(self, tag: str = "") -> list[dict]:
+        return self._request("GET", "/memory", params={"tag": tag} if tag else None)
+
+    def memory_search(self, query: str) -> list[dict]:
+        return self._request("GET", "/memory", params={"q": query})
+
+    def memory_get(self, key: str) -> dict:
+        return self._request("GET", f"/memory/{key}")
+
+    def memory_set(self, key: str, value: str, tags: list[str] | None = None) -> dict:
+        return self._request("POST", "/memory", json={"key": key, "value": value, "tags": tags or []})
+
+    def memory_delete(self, key: str) -> None:
+        self._request("DELETE", f"/memory/{key}")
+
     # ---- skills (Phase 10) ---------------------------------------------------------------
 
     def skills(self) -> list[dict]:

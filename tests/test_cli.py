@@ -511,6 +511,25 @@ def test_projects_commands(backend, tmp_path, monkeypatch):
     assert runner.invoke(app, ["projects", "remove", "my-repo"]).exit_code == 0 and repo.exists()
 
 
+def test_memory_commands(backend, monkeypatch):
+    port, data = backend.port, backend.data
+    monkeypatch.setenv("ZAYONA_PORT", str(port))
+    monkeypatch.setenv("ZAYONA_DATA_DIR", str(data))
+    monkeypatch.setenv("COLUMNS", "200")
+    r = runner.invoke(app, ["memory", "add", "user_name", "Deepak", "--tags", "profile,identity"])
+    assert r.exit_code == 0 and "user_name" in r.output
+    r = runner.invoke(app, ["memory"])
+    assert r.exit_code == 0 and "user_name" in r.output and "Deepak" in r.output
+    r = runner.invoke(app, ["memory", "show", "user_name"])
+    assert r.exit_code == 0 and "Deepak" in r.output and "profile" in r.output
+    r = runner.invoke(app, ["memory", "search", "Deepak"])
+    assert r.exit_code == 0 and "user_name" in r.output
+    r = runner.invoke(app, ["memory", "remove", "user_name"])
+    assert r.exit_code == 0 and "Removed" in r.output
+    r = runner.invoke(app, ["memory", "show", "user_name"])
+    assert r.exit_code == 1
+
+
 # ---- backup / restore / autostart / uninstall ------------------------------
 # These exercise the data folder directly, with no live backend (ApiClient.is_up()
 # sees a free port), matching the pattern in test_commands_say_so_when_backend_is_down.

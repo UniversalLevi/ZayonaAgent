@@ -26,6 +26,7 @@ zayona = "zayona.cli:app"
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
 browser = ["playwright>=1.40"]
 mcp = ["mcp>=1.9,<2"]
+webui = ["open-webui>=0.5; python_version < '3.13'"]  # chat frontend; needs Python 3.11 or 3.12
 
 [tool.setuptools.packages.find]
 where = ["src"]

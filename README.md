@@ -46,28 +46,30 @@ After `pip install -e ".[dev]"` the `zayona` command is available inside the ven
     zayona chat --last       continue the most recent conversation (or -c <id prefix>)
     zayona conversations [show|rename|delete]
 Ctrl+C while a reply streams stops it and keeps the text so far. Command history: data\cli_history.txt.
-The CLI is a thin client of the backend, so it shares the same database as the future dashboard.
+The CLI is a thin client of the backend, so it shares the same database as Open WebUI (see "Frontend:
+Open WebUI" below) and any other client of the API.
 
-## Browser protection (needed before the dashboard)
+## Browser protection
 The backend only answers requests whose Host header is 127.0.0.1/localhost/::1 (blocks DNS rebinding)
-and refuses POST/PATCH/DELETE carrying an Origin header from any other site. The CLI, curl and scripts
-send no Origin and are unaffected. GET /config shows the effective settings (read-only).
-`zayona dashboard` opens the built dashboard (served by the backend at http://127.0.0.1:8765/).
+and refuses POST/PATCH/DELETE carrying an Origin header from any other site. The CLI, curl, scripts and
+the Open WebUI pipe function (all server-side callers) send no Origin and are unaffected. GET /config
+shows the effective settings (read-only).
 
 ## Agent mode (Phase 6)
 
-Turn on **Tools** in the dashboard, or run `zayona chat --agent` (`/agent on|off` inside a chat), and the model can use tools:
+Turn tools on with `zayona chat --agent` (`/agent on|off` inside a chat), or the Tools valve in Open
+WebUI's Zayona Agent function, and the model can use tools:
 `calculate`, `get_current_time`, `list_files`, `read_file`, `write_file`. See them with `zayona tools`.
 
 - File tools only touch the workspace folder (`data/workspace`, or `ZAYONA_WORKSPACE_DIR`). Paths outside it are refused.
 - Reading is automatic. Anything that changes something (`write_file`) asks for your approval every time; no answer within 2 minutes counts as "deny".
 - Overwritten files are kept in `workspace/.zayona-backups/`.
-- Every task is recorded: `zayona runs <conversation id>` lists them, `zayona runs <run id>` shows each step. The dashboard has a History button.
+- Every task is recorded: `zayona runs <conversation id>` lists them, `zayona runs <run id>` shows each step.
 - Limits (env vars): `ZAYONA_AGENT_MAX_STEPS` (8), `ZAYONA_AGENT_TOOL_TIMEOUT_S` (30), `ZAYONA_AGENT_OUTPUT_LIMIT` (4000), `ZAYONA_APPROVAL_TIMEOUT_S` (120).
 
 ## Developer agent (Phase 7)
 
-Point the agent at a project: `zayona projects add C:\path\to\repo` (also in the dashboard under Projects), then chat with `--agent`.
+Point the agent at a project: `zayona projects add C:\path\to\repo` (`zayona projects` to list/switch), then chat with `--agent`.
 Extra tools: `project_overview`, `search_files`, `find_files`, `edit_file`, `delete_file`, `git_status`, `git_diff`, `git_log`,
 `run_tests`, `run_command`, `list_backups`, `restore_file`.
 
@@ -124,7 +126,7 @@ you> what's my name?
 
 - Memories survive restarts — they're stored in the SQLite database.
 - Full-text search (FTS5) lets the model search by keyword, not just exact key.
-- View, search and add memories from the **Memory** tab in the dashboard.
+- View, search and add memories with `zayona memory` / `zayona memory add <key> <value>` / `zayona memory search <query>`.
 - Each write (`memory_store`, `memory_delete`) requires your approval, same as file writes.
 
 ## Skills & scheduled tasks (Phase 10)
@@ -140,7 +142,7 @@ zayona skills remove daily-standup
 
 Ask the agent "use skill daily-standup" (or just the skill's name) and it calls the `skill_load` tool to fetch
 the instructions and follow them. `skill_list` lets it discover what's available. Manage skills from the
-**Skills** tab in the dashboard too.
+`zayona skills` (list/add/delete) too.
 
 **Scheduled tasks** fire an agent prompt automatically — on an interval or once a day — in a brand-new conversation,
 with its own run recorded in history.
@@ -158,10 +160,10 @@ zayona notifications    # see results from scheduled runs
 - A scheduled run has nobody to approve its actions, so write/execute/command tools are **always denied**
   automatically after the normal approval timeout — keep scheduled prompts read-only (summaries, checks, reports).
 - Each run shows up in that conversation's history (`zayona runs <id>`) like any other agent run.
-- Every run — success or failure — adds an entry to **Notifications** (dashboard tab, or `zayona notifications`).
+- Every run — success or failure — adds an entry to `zayona notifications`.
 - The scheduler is a lightweight background loop inside the backend (checks every 15s); it only runs while
   `zayona start`/`zayona serve` is running.
-- Manage tasks from the **Tasks** tab in the dashboard, which also shows last run time, status and result.
+- Manage tasks with `zayona tasks` (list/add/enable/disable/delete), which also shows last run time, status and result.
 
 ## MCP servers (Phase 11)
 
@@ -184,7 +186,7 @@ zayona mcp remove weather
   no "trust this one" switch.
 - A server that fails to start (bad command, crashes, etc.) shows `status: error` with the reason — the
   rest of Zayona keeps working normally.
-- Manage servers (add, reconnect, enable/disable, remove) from the **MCP servers** tab in the dashboard too.
+- Manage servers (add, reconnect, enable/disable, remove) with `zayona mcp` too.
 - `zayona doctor` reports whether the `mcp` package is installed.
 
 ## Operability: backup/restore, autostart, uninstall (Phase 12)
@@ -223,12 +225,7 @@ zayona uninstall --wipe-data     # also asks to permanently delete data\ (databa
 (a rough parameter-count-based estimate, e.g. a 4B model needs roughly 3.4 GB), and warns if it looks like
 it won't fit, which usually means slower, partly-CPU inference.
 
-## Dashboard, models & semantic memory (Phase 14)
-
-**Dashboard**: the Settings page now shows live environment checks (the same ones `zayona doctor` reports,
-including GPU/VRAM), backups (list + "Create backup now"), and autostart status with Enable/Disable buttons —
-all previously CLI-only. The sidebar is grouped into Agent / Automation / System sections. The chat header's
-model dropdown already lets you switch a conversation's model on the fly (per-conversation, no restart needed).
+## Models & semantic memory (Phase 14)
 
 **Recommended additional models** for this hardware (RTX 3050 6GB) — pull these only if you want them,
 `qwen3.5:4b` remains the default:
@@ -251,3 +248,63 @@ whether the embedding model is installed. Set `ZAYONA_EMBEDDING_MODEL=` (empty) 
 **Autostart hardening**: the scheduled task now waits 30s after logon before starting (so it doesn't race the
 rest of Windows' startup), and `zayona start`'s existing "already running?" check (now covered by an explicit
 regression test) guarantees autostart never spawns a second backend process alongside a manually-started one.
+
+## Frontend: Open WebUI (Phase 15)
+
+Zayona's own UI is its REST+SSE API (`/docs` for the full reference) plus the `zayona` CLI — there is no
+built-in web page anymore. **Open WebUI** is the chat frontend: a separate, well-known open-source project
+that Zayona starts, stops and bridges into via a small plugin.
+
+**Install it once, in its OWN virtual environment** — this is not optional. Open WebUI pins exact versions
+of `fastapi`/`pydantic`/`starlette`/`uvicorn`/`httpx` that conflict with Zayona's own; installing it into
+Zayona's `.venv`, or into whatever global/user Python your `zayona` command happens to resolve from, will
+silently downgrade those packages and can break the Zayona backend outright (wrong versions, `zayona stop`
+unable to find the right process, etc.). Run `zayona webui install-help` for the exact, current steps, or
+do it directly:
+
+```powershell
+py -3.12 -m venv ..\zayona-webui-venv
+..\zayona-webui-venv\Scripts\pip install open-webui
+```
+
+Either add `..\zayona-webui-venv\Scripts` to your `PATH`, or tell Zayona exactly where it is so it never has
+to guess from `PATH`:
+
+```powershell
+$fullPath = (Resolve-Path ..\zayona-webui-venv\Scripts\open-webui.exe).Path
+[Environment]::SetEnvironmentVariable("ZAYONA_OPEN_WEBUI_EXE", $fullPath, "User")
+```
+
+(Open a new PowerShell window afterward so the new environment variable takes effect.)
+
+**Start everything**:
+
+```powershell
+zayona webui start       # starts the Zayona backend too, if it isn't already running
+```
+
+This prints a URL (default `http://127.0.0.1:8766/`) and opens it in your browser. `zayona webui stop` stops
+Open WebUI only (`zayona stop` stops the Zayona backend); `zayona webui status` / `zayona doctor` report
+whether it's installed and running.
+
+**One-time setup inside Open WebUI** — this is what makes it talk to *Zayona* instead of just Ollama directly:
+
+1. Open WebUI's own **Settings → Connections → Ollama** is already pointed at your Ollama install (Zayona sets
+   `OLLAMA_BASE_URL` for it), so plain models show up immediately — but a plain Ollama connection skips Zayona
+   entirely: no tools, no approvals, no memory, no skills.
+2. To get the full agent, go to **Admin Panel → Settings → Functions → Import**, and import
+   [`openwebui/zayona_pipe.py`](openwebui/zayona_pipe.py) from this repo. This registers a new model called
+   **"Zayona Agent"** in the model picker.
+3. Pick **Zayona Agent** as the model for a chat. Now every message goes through Zayona's own agent: tool
+   calls (file edits, commands, browsing, memory, skills) show up as status updates in the chat, and anything
+   that needs your approval pops up as an in-chat **Confirm / Cancel** dialog — answer it there and the agent
+   continues or backs off, exactly like the approval flow always worked, just surfaced through Open WebUI
+   instead of a custom dashboard.
+
+The pipe's **Valves** (gear icon on the function, or Admin Panel → Functions → Zayona Agent) let you point it
+at a different port, turn tools on/off, force a specific model, or show the model's reasoning stream — the
+same switches the old dashboard's chat header had.
+
+Everything that isn't chat — backups, autostart, scheduled tasks, MCP servers, memory search, filesystem
+browsing, doctor checks — stays exactly where it's always lived outside the chat window: the `zayona` CLI
+(`zayona backup`, `zayona autostart`, `zayona tasks`, `zayona mcp`, `zayona memory`, `zayona doctor`, ...).

@@ -7,8 +7,7 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
@@ -46,25 +45,6 @@ from .repository import NotFoundError
 from .security import LocalOnlyMiddleware
 
 log = logging.getLogger("zayona.app")
-
-# The dashboard renders untrusted model output, so it gets a strict policy: only our own scripts and
-# styles, no framing (clickjacking), no third-party requests of any kind (local-first).
-class SecureStaticFiles(StaticFiles):
-    def file_response(self, *args, **kwargs):
-        resp = super().file_response(*args, **kwargs)
-        resp.headers.update(DASHBOARD_HEADERS)
-        return resp
-
-
-DASHBOARD_HEADERS = {
-    "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-        "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-    ),
-    "X-Frame-Options": "DENY",
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
-}
 
 
 def create_app(settings: Settings | None = None, provider: ModelProvider | None = None) -> FastAPI:
@@ -244,31 +224,16 @@ def create_app(settings: Settings | None = None, provider: ModelProvider | None 
         server.should_exit = True
         return {"status": "shutting down"}
 
-    # Dashboard (built React app). Registered last so every API route above wins.
-    dist = settings.dashboard_dir
-    if (dist / "index.html").is_file():
-        if (dist / "assets").is_dir():
-            app.mount("/assets", SecureStaticFiles(directory=dist / "assets"), name="assets")
-
-        @app.get("/", include_in_schema=False)
-        async def dashboard_index():
-            return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache", **DASHBOARD_HEADERS})
-
-        @app.get("/{path:path}", include_in_schema=False)
-        async def dashboard_file(path: str):
-            target = (dist / path).resolve()
-            if target.is_file() and target.is_relative_to(dist.resolve()):
-                return FileResponse(target, headers=DASHBOARD_HEADERS)
-            return JSONResponse(status_code=404, content={"detail": "Not Found"})
-    else:
-
-        @app.get("/", include_in_schema=False)
-        async def root():
-            return {
-                "name": "Zayona Agent",
-                "version": __version__,
-                "dashboard": "not built yet",
-                "api_docs": "/docs",
-            }
+    # Zayona's own UI is the REST+SSE API above, used by Open WebUI (via the zayona_pipe.py
+    # function) as the chat frontend and by `zayona` CLI commands for everything else
+    # (status, backups, autostart, scheduled tasks, MCP servers, filesystem, browser).
+    @app.get("/", include_in_schema=False)
+    async def root():
+        return {
+            "name": "Zayona Agent",
+            "version": __version__,
+            "frontend": f"http://127.0.0.1:{settings.webui_port}/ (Open WebUI -- start with: zayona webui start)",
+            "api_docs": "/docs",
+        }
 
     return app

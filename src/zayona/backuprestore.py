@@ -26,8 +26,11 @@ ENV_ARCNAME = ".env"
 
 
 def _project_env_file(settings: Settings) -> Path | None:
-    # Settings.model_config.env_file points at the project's .env (if any checkout exists).
-    env_file = settings.model_config.get("env_file")
+    # Read the env file THIS Settings instance actually resolved to (settings._env_file_used),
+    # not the class default -- a Settings(_env_file=None) built for an isolated run (tests, a
+    # throwaway data dir) must never pick up the real project's .env just because the class's
+    # default env_file still points at it.
+    env_file = settings._env_file_used
     if not env_file:
         return None
     p = Path(env_file)

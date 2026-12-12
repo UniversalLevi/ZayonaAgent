@@ -180,6 +180,16 @@ def _check_mcp() -> Check:
                  "pip install \"zayona[mcp]\" to connect external MCP servers (zayona mcp add ...).")
 
 
+def _check_webui(settings: Settings) -> Check:
+    from . import webui as webui_mod
+    if not webui_mod.installed(settings):
+        return Check(WARN, "Open WebUI", "not installed",
+                     "Run: zayona webui install-help (it must go in its own venv, never Zayona's)")
+    if webui_mod.is_up(settings):
+        return Check(OK, "Open WebUI", f"running at http://127.0.0.1:{settings.webui_port}")
+    return Check(WARN, "Open WebUI", "installed but not running", "zayona webui start")
+
+
 def run_checks(settings: Settings, api: ApiClient) -> list[Check]:
     """Full check list for the `zayona doctor` CLI command: works whether or not the backend is running."""
     return [
@@ -191,6 +201,7 @@ def run_checks(settings: Settings, api: ApiClient) -> list[Check]:
         _check_database(settings),
         _check_browser(),
         _check_mcp(),
+        _check_webui(settings),
     ]
 
 
@@ -210,4 +221,5 @@ def run_checks_in_process(settings: Settings) -> list[Check]:
         _check_database(settings),
         _check_browser(),
         _check_mcp(),
+        _check_webui(settings),
     ]

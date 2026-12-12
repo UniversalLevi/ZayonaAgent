@@ -19,7 +19,6 @@ def settings_for(tmp_path, **kw) -> Settings:
         _env_file=None,
         ollama_url="http://127.0.0.1:1",
         ollama_timeout_s=0.2,
-        dashboard_dir=tmp_path / "no-dashboard",
         **kw,
     )
 
@@ -107,56 +106,18 @@ def test_config_endpoint_lists_effective_settings(client, tmp_path):
     assert body["data_dir"] == str(tmp_path)
 
 
-# ---- serving the built dashboard -----------------------------------------------------------
+# ---- root endpoint -------------------------------------------------------------------------
 
 
-def test_root_explains_when_dashboard_is_not_built(client):
+def test_root_points_at_open_webui_as_the_frontend(client):
     body = client.get("/").json()
-    assert body["name"] == "Zayona Agent" and "not built" in body["dashboard"]
+    assert body["name"] == "Zayona Agent"
+    assert "Open WebUI" in body["frontend"] and "zayona webui start" in body["frontend"]
 
 
-@pytest.fixture
-def dashboard_client(tmp_path):
-    dist = tmp_path / "dist"
-    (dist / "assets").mkdir(parents=True)
-    (dist / "index.html").write_text("<html>zayona-dashboard</html>")
-    (dist / "assets" / "app.js").write_text("console.log(1)")
-    (dist / "favicon.svg").write_text("<svg/>")
-    (tmp_path / "secret.txt").write_text("TOP SECRET")
-    settings = Settings(
-        data_dir=tmp_path / "data", _env_file=None, ollama_url="http://127.0.0.1:1", ollama_timeout_s=0.2, dashboard_dir=dist
-    )
-    with TestClient(create_app(settings, provider=FakeProvider())) as c:
-        yield c
-
-
-def test_dashboard_is_served_and_api_still_wins(dashboard_client):
-    c = dashboard_client
-    assert "zayona-dashboard" in c.get("/").text
-    assert c.get("/").headers["cache-control"] == "no-cache"
-    assert c.get("/assets/app.js").text == "console.log(1)"
-    assert c.get("/favicon.svg").text == "<svg/>"
-    assert c.get("/health").json()["version"] == "0.1.0"
-    assert c.get("/models").json()["default_model"] == "qwen3.5:4b"
-    assert c.get("/docs").status_code == 200
-
-
-def test_dashboard_responses_carry_strict_security_headers(dashboard_client):
-    for url in ("/", "/assets/app.js", "/favicon.svg"):
-        h = dashboard_client.get(url).headers
-        csp = h["content-security-policy"]
-        assert "default-src 'self'" in csp and "frame-ancestors 'none'" in csp and "connect-src 'self'" in csp
-        assert "http" not in csp  # no third-party origins anywhere
-        assert h["x-frame-options"] == "DENY" and h["x-content-type-options"] == "nosniff"
-
-
-def test_unknown_paths_404_as_json_and_cannot_escape_the_dashboard_folder(dashboard_client):
-    c = dashboard_client
-    assert c.get("/nope").status_code == 404 and c.get("/nope").json() == {"detail": "Not Found"}
-    for url in ("/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt", "/assets/../../secret.txt"):
-        r = c.get(url)
-        assert "TOP SECRET" not in r.text, url
-    assert c.get("/conversations/does-not-exist").status_code == 404
+def test_unknown_paths_404_as_json(client):
+    assert client.get("/nope").status_code == 404 and client.get("/nope").json() == {"detail": "Not Found"}
+    assert client.get("/conversations/does-not-exist").status_code == 404
 
 
 # ---- CLI ------------------------------------------------------------------------------------
@@ -171,23 +132,34 @@ def test_help_shows_bracketed_arguments():
     assert "/history [n]" in out and "/model [name]" in out
 
 
-def test_dashboard_command(monkeypatch, tmp_path):
+def test_webui_command(monkeypatch, tmp_path):
     runner = CliRunner()
     opened = []
     monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
     monkeypatch.setenv("ZAYONA_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("ZAYONA_DASHBOARD_DIR", str(tmp_path / "missing"))
-    r = runner.invoke(cli_app, ["dashboard"])
-    assert r.exit_code == 1 and "has not been built" in r.output and "npm run build" in r.output and not opened
+    monkeypatch.setattr("zayona.webui._resolve_exe", lambda settings, strict=False: None)
+    r = runner.invoke(cli_app, ["webui", "start"])
+    assert r.exit_code == 1 and "not installed" in r.output and "install-help" in r.output and not opened
 
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    (dist / "index.html").write_text("x")
-    monkeypatch.setenv("ZAYONA_DASHBOARD_DIR", str(dist))
-    monkeypatch.setattr("zayona.cli.start_backend", lambda settings, api: (False, None))  # no real process here
-    monkeypatch.setenv("ZAYONA_PORT", "8123")
-    r = runner.invoke(cli_app, ["dashboard"])
-    assert r.exit_code == 0 and opened == ["http://127.0.0.1:8123/"]
+    monkeypatch.setattr("zayona.webui.installed", lambda settings=None: True)
+    monkeypatch.setattr("zayona.webui.start", lambda settings, **kw: (True, 4242))
+    monkeypatch.setenv("ZAYONA_WEBUI_PORT", "8123")
+    r = runner.invoke(cli_app, ["webui", "start"])
+    assert r.exit_code == 0 and "8123" in r.output and "4242" in r.output
+    assert opened == ["http://127.0.0.1:8123/"]
     opened.clear()
-    assert runner.invoke(cli_app, ["dashboard", "--no-open"]).exit_code == 0 and not opened
+    r = runner.invoke(cli_app, ["webui", "start", "--no-open"])
+    assert r.exit_code == 0 and not opened  # --no-open skipped webbrowser.open this time
+
+    monkeypatch.setattr("zayona.webui.stop", lambda settings: "stopped")
+    r = runner.invoke(cli_app, ["webui", "stop"])
+    assert r.exit_code == 0 and "stopped" in r.output.lower()
+
+
+def test_webui_install_help_prints_separate_venv_steps():
+    runner = CliRunner()
+    r = runner.invoke(cli_app, ["webui", "install-help"])
+    assert r.exit_code == 0
+    assert "zayona-webui-venv" in r.output
+    assert "ZAYONA_OPEN_WEBUI_EXE" in r.output

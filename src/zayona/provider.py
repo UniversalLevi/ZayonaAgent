@@ -46,7 +46,7 @@ class ChatChunk:
 
 
 class ModelProvider(Protocol):
-    async def list_models(self) -> list[ModelInfo]: ...
+    async def list_models(self, *, quick: bool = False) -> list[ModelInfo]: ...
 
     def stream_chat(
         self, model: str, messages: list[dict], options: GenerationOptions, tools: list[dict] | None = None

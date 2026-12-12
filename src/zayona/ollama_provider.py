@@ -60,9 +60,19 @@ class OllamaProvider:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def list_models(self) -> list[ModelInfo]:
+    async def list_models(self, *, quick: bool = False) -> list[ModelInfo]:
+        """List installed models.
+
+        `/api/tags` itself is cheap, but Ollama answers it on the same request queue as actual
+        generation -- while it's mid-inference on a 6 GB card, this call can sit behind that
+        work far longer than the "is Ollama even reachable" probe this timeout was designed for.
+        `quick=True` (health checks, doctor) keeps the short connect-style timeout; the default
+        (used before every real chat/agent turn in chat.py's prepare()) tolerates Ollama being
+        briefly busy instead of misreporting that as "Ollama stopped responding".
+        """
+        timeout = self._short if quick else max(self._short, 30.0)
         try:
-            resp = await self._client.get("/api/tags", timeout=self._short)
+            resp = await self._client.get("/api/tags", timeout=timeout)
             resp.raise_for_status()
             return [ModelInfo(m["name"], m.get("size", 0)) for m in resp.json().get("models", [])]
         except httpx.HTTPError as e:

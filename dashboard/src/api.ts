@@ -14,7 +14,7 @@ export type ChatEvent =
   | { type: "approval_required"; approval_id: string; call_id: string; name: string; arguments: Record<string, unknown>; category: string; summary: string; preview?: string | null; timeout_s: number }
   | { type: "approval_result"; call_id: string; approved: boolean; outcome: string }
   | { type: "tool_result"; call_id: string; name: string; ok: boolean; status: string; output: string; duration_s: number }
-  | { type: "done"; status?: string; run_id?: string; stopped?: string | null; stats?: { tokens?: number; tokens_per_s?: number; duration_s?: number } }
+  | { type: "done"; status?: string; run_id?: string; stopped?: string | null; steps?: number; stats?: { tokens?: number; tokens_per_s?: number; duration_s?: number } }
   | { type: "error"; message: string; partial_saved?: boolean };
 
 export interface ToolInfo { name: string; description: string; category: string; requires_approval: boolean }
